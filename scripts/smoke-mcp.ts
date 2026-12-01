@@ -105,12 +105,17 @@ console.log('\n=== through a session ===');
   check('before a server is connected the Jira skill is unavailable', !session.skills.isAvailable(skill()));
   await manager.configure([stdioServer()]);
   check('a server connected AFTER the conversation opened makes its tools available at once', session.tools.get('mcp__jira__createJiraIssue') !== undefined && session.skills.isAvailable(skill()));
+  // The path the agent loop takes when the model calls the tool: through the registry, not the tool object.
+  const viaRegistry = await session.tools.execute('mcp__jira__createJiraIssue', JSON.stringify({ projectKey: 'LOJA', summary: 'T-002 Login' }), { workingDirectory: ws } as any);
+  check('the model can CALL an MCP tool through the registry (not only see it)', viaRegistry.includes('LOJA-') && !viaRegistry.startsWith('Error'), viaRegistry);
   const status = await session.issuePublishing({ probe: async () => ({ code: null, stdout: '', missing: true, timedOut: false }) });
   check('publishing detects it: through MCP, with the Jira skill', status.mode === 'publish' && status.via === 'mcp' && status.skill === 'add-tasks-to-jira', JSON.stringify(status));
   const child = session.tools.without(['run_subagent'], 'x');
   check('the registry copies carry the MCP tools too (a subagent drops them separately, in run_subagent)', child.get('mcp__jira__createJiraIssue') !== undefined);
   await manager.configure([]);
   check('and when the server goes away so do the tools', session.tools.get('mcp__jira__createJiraIssue') === undefined && !session.skills.isAvailable(skill()));
+  const gone = await session.tools.execute('mcp__jira__createJiraIssue', '{}', { workingDirectory: ws } as any);
+  check('calling an MCP tool whose server went away says it is not registered', gone.startsWith('Error:') && gone.includes('not registered'), gone);
   session.dispose();
   check('a registry without a dynamic source is unchanged', new ToolRegistry().getAll().length === 6);
 }

@@ -3,6 +3,7 @@
 	"vendor": "customendpoint",
 	"apiKey": "",
 	"apiType": "chat-completions",
+	"onlyConfiguredModels": true,
 	"models": [
 		{
 			"id": "glm-5.3",

@@ -489,6 +489,7 @@ export class AliaSession {
 
   /** Models from the config plus whatever the endpoint reports (empty if it cannot be reached). */
   async listModels(): Promise<{ configured: AliaModelConfig[]; remote: string[] }> {
+    if (this.config.onlyConfiguredModels) return { configured: this.config.models, remote: [] };
     return { configured: this.config.models, remote: await fetchAvailableModels(this.client) };
   }
 
@@ -501,6 +502,7 @@ export class AliaSession {
       this.recorder?.setModel(configured.id);
       return { ok: true, id: configured.id };
     }
+    if (this.config.onlyConfiguredModels) return { ok: false, available: this.config.models.map((m) => m.id) };
     // Any model served by the endpoint can be selected, with the default limits.
     const remote = await fetchAvailableModels(this.client);
     if (!remote.includes(idOrName)) return { ok: false, available: remote };

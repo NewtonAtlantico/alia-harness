@@ -14,7 +14,7 @@ export function createAliaClient(config: AliaConfig, selectedModelId?: string): 
 
   // If user selected a model id that exists on the endpoint but isn't explicitly defined in config,
   // construct a dynamic model config using the base endpoint url
-  if (!modelConfig && selectedModelId) {
+  if (!modelConfig && selectedModelId && !config.onlyConfiguredModels) {
     const baseModel = config.models[0];
     modelConfig = {
       id: selectedModelId,

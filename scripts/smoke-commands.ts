@@ -333,6 +333,33 @@ console.log('\n=== the context limit follows the model ===');
   check('a failed switch changes nothing', !failed.ok && session.getModel() === 'fake-model' && session.contextManager.getMaxInputTokens() === 1000);
 }
 
+console.log('\n=== a deployment locked to its configured models ===');
+{
+  // An endpoint that serves a model the config does not list.
+  // (`FakeModel.client` builds a new object on every read, so the one the session gets is made once, here.)
+  const endpointClient = () => {
+    const model = new FakeModel([]);
+    const client: any = model.client;
+    client.listCalls = 0;
+    client.models = { list: async () => (client.listCalls++, { data: [{ id: 'fake-model' }, { id: 'remote-only' }] }) };
+    return client;
+  };
+  const unlocked = open([], { client: endpointClient() });
+  const free = await unlocked.session.listModels();
+  const freeSwitch = await unlocked.session.switchModel('remote-only');
+  check('by default the endpoint\'s other models are listed and can be selected', free.remote.includes('remote-only') && freeSwitch.ok && unlocked.session.getModel() === 'remote-only');
+
+  const lockedClient = endpointClient();
+  const locked = open([], { config: { ...config, onlyConfiguredModels: true }, client: lockedClient });
+  const listed = await locked.session.listModels();
+  const blocked = await locked.session.switchModel('remote-only');
+  check('locked: only the configured models are listed, and the endpoint is not even asked', listed.configured.length === 2 && listed.remote.length === 0 && lockedClient.listCalls === 0, `calls: ${lockedClient.listCalls}`);
+  check('locked: a model the endpoint serves but the config does not list cannot be selected', !blocked.ok && locked.session.getModel() === 'fake-model');
+  check('...and the answer names what is available: the configured ones', !blocked.ok && blocked.available.join() === 'fake-model,other-model', json(blocked));
+  const allowed = await locked.session.switchModel('other-model');
+  check('locked: a configured model still switches', allowed.ok && locked.session.getModel() === 'other-model');
+}
+
 if (failures > 0) {
   console.log(`\n${failures} check(s) failed.`);
   process.exit(1);

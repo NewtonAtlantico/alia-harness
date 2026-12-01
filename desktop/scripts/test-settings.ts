@@ -145,7 +145,7 @@ console.log('\n=== the service behind the settings screen ===');
   const ENDPOINT = 'https://chat.example/api/';
   // What the fake service answers when asked which models a key gives access to; a key it does not know is refused.
   let remote: Array<{ id: string; name: string }> = [{ id: 'gpt-oss:20b', name: 'gpt-oss' }, { id: 'llama3', name: 'Llama 3' }];
-  const mkService = (opts: { encryptor?: Encryptor; env?: NodeJS.ProcessEnv } = {}) => {
+  const mkService = (opts: { encryptor?: Encryptor; env?: NodeJS.ProcessEnv; allowedModels?: string[] } = {}) => {
     const dir = mk('svc');
     const store = new SettingsStore(path.join(dir, 'settings.json'), defaultSettings('Newton'));
     const secrets = new SecretStore(path.join(dir, 'credentials.bin'), opts.encryptor ?? fakeEncryptor());
@@ -162,6 +162,7 @@ console.log('\n=== the service behind the settings screen ===');
         },
       },
       endpointUrl: ENDPOINT,
+      ...(opts.allowedModels ? { allowedModels: opts.allowedModels } : {}),
       bundledSkillsDir: path.join(dir, 'skills'),
       userSkillsDir: path.join(dir, 'user-skills'),
       env: opts.env ?? {},
@@ -232,6 +233,26 @@ console.log('\n=== the service behind the settings screen ===');
   check('...but only once: later changes are not overwritten', (await seed.service.update({ models: [{ id: 'mine', name: 'Mine' }] }), (await seed.service.seedFromEnvironment()) === false && seed.service.view().models[0].id === 'mine'));
   check('without ALIA_CONFIG nothing is imported behind the user\'s back', (await mkService().service.seedFromEnvironment()) === false);
   check('a broken ALIA_CONFIG does not stop the app', (await mkService({ env: { ALIA_CONFIG: path.join(mk(), 'missing.json') } }).service.seedFromEnvironment()) === false);
+
+  // Restricted to one model: the service lists several for the key, the app takes only that one
+  remote = [{ id: 'gpt-oss:20b', name: 'gpt-oss' }, { id: 'glm-5.3', name: 'GLM 5.3', maxInputTokens: 200000 }, { id: 'llama3', name: 'Llama 3' }];
+  const only = mkService({ allowedModels: ['glm-5.3'] });
+  const o1 = await only.service.setApiKey(KEY);
+  check('with a restriction, only the allowed model is imported from what the service lists', o1.connection.ok && o1.view.models.map((m) => m.id).join() === 'glm-5.3' && o1.connection.models.map((m) => m.id).join() === 'glm-5.3');
+  check('...it keeps what the service states about it, and the engine is configured with that model alone', o1.view.models[0].maxInputTokens === 200000 && calls.find((c) => c.name === 'engine.configure')!.payload.config.models.map((m: any) => m.id).join() === 'glm-5.3');
+  check('...and nothing else is saved to disk', !fs.readFileSync(only.store.file, 'utf8').includes('gpt-oss') && !fs.readFileSync(only.store.file, 'utf8').includes('llama3'));
+  const stale = mkService({ allowedModels: ['glm-5.3'] });
+  stale.store.update({ models: [{ id: 'gpt-oss:20b', name: 'gpt-oss' }, { id: 'glm-5.3', name: 'glm-5.3' }] });
+  stale.secrets.set(KEY);
+  check('settings saved before the restriction are filtered when read', stale.service.view().models.map((m) => m.id).join() === 'glm-5.3');
+  calls.length = 0;
+  await stale.service.configureEngine();
+  check('...and when the engine is configured', calls.at(-1)!.payload.config.models.map((m: any) => m.id).join() === 'glm-5.3');
+  const sneaky = await stale.service.update({ models: [{ id: 'llama3', name: 'Llama 3' }] });
+  check('a model added through an update is ignored too: nothing allowed is left, so the app is not configured', sneaky.models.length === 0 && !sneaky.configured);
+  remote = [{ id: 'gpt-oss:20b', name: 'gpt-oss' }, { id: 'llama3', name: 'Llama 3' }];
+  const missing = await only.service.refreshModels();
+  check('a key whose service does not offer the model says so, and the saved model stays', !missing.connection.ok && missing.connection.reason === 'no_models' && missing.connection.message.includes('glm-5.3') && missing.view.models.map((m) => m.id).join() === 'glm-5.3');
 }
 
 console.log('\n=== the broker knows every main request ===');

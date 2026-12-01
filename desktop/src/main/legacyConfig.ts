@@ -65,6 +65,8 @@ export function buildEngineConfig(endpointUrl: string, models: ModelSetting[], a
     vendor: 'custom',
     apiKey,
     apiType: 'chat-completions',
+    // The app offers the models in its settings and nothing else: no switching to whatever else the service serves.
+    onlyConfiguredModels: true,
     models: models.map((m) => ({
       id: m.id,
       name: m.name,

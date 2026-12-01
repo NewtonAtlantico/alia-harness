@@ -22,7 +22,7 @@ import { TrustStore, inspectProject } from './trust';
 import { buildMenu } from './menu';
 import { APP_ORIGIN } from './securityRules';
 import { commandForInput } from './shortcuts';
-import { resolveEndpoint } from './endpoint';
+import { resolveAllowedModels, resolveEndpoint } from './endpoint';
 import { mainStrings } from './strings';
 
 /*
@@ -177,6 +177,7 @@ function start(): void {
     secrets,
     engine,
     endpointUrl: resolveEndpoint(process.env, testMode),
+    allowedModels: resolveAllowedModels(testMode),
     bundledSkillsDir: bundledSkills,
     userSkillsDir: path.join(os.homedir(), '.alia', 'skills'),
     dataDirs: dataDir ? { sessions: path.join(dataDir, 'sessions'), permissions: path.join(dataDir, 'permissions') } : undefined,

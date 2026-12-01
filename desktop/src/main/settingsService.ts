@@ -13,6 +13,8 @@ export interface SettingsServiceOptions {
   engine: { request<K extends keyof EngineRequests>(name: K, payload: EngineRequests[K]['request']): Promise<EngineRequests[K]['result']> };
   /** The service's address. Fixed (see endpoint.ts): the user never types it. */
   endpointUrl: string;
+  /** The only model ids the app may use (see endpoint.ts). Without it, every model the service lists is used. */
+  allowedModels?: string[];
   bundledSkillsDir: string;
   userSkillsDir: string;
   dataDirs?: { sessions?: string; permissions?: string };
@@ -33,36 +35,47 @@ export class SettingsService {
     this.env = o.env ?? process.env;
   }
 
+  private isAllowed(id: string): boolean {
+    return !this.o.allowedModels || this.o.allowedModels.includes(id);
+  }
+
+  /** The saved models that may be used. Settings saved before a restriction existed can hold others: they are ignored, not trusted. */
+  private models(): ModelSetting[] {
+    return this.o.store.get().models.filter((m) => this.isAllowed(m.id));
+  }
+
   view(): SettingsView {
     const s = this.o.store.get();
+    const models = this.models();
     const hasApiKey = this.o.secrets.has();
     return {
       displayName: s.displayName,
       organization: s.organization,
-      models: s.models,
+      models,
       permissionMode: s.permissionMode,
       hasApiKey,
       secureStorage: this.o.secrets.available,
-      configured: hasApiKey && s.models.length > 0,
+      configured: hasApiKey && models.length > 0,
     };
   }
 
   /** Gives the engine its configuration, if there is one. Returns whether it is configured. */
   async configureEngine(): Promise<boolean> {
     const s = this.o.store.get();
+    const models = this.models();
     const apiKey = this.o.secrets.get();
-    if (!apiKey || s.models.length === 0) {
+    if (!apiKey || models.length === 0) {
       this.o.log?.warn('not configured yet (an API key, and the models it gives access to, are needed); conversations cannot start until they are set');
       return false;
     }
     this.o.onSecret?.(apiKey);
     await this.o.engine.request('engine.configure', {
-      config: buildEngineConfig(this.o.endpointUrl, s.models, apiKey),
+      config: buildEngineConfig(this.o.endpointUrl, models, apiKey),
       skillRoots: skillRoots(this.o.bundledSkillsDir, this.o.userSkillsDir),
       permissionMode: s.permissionMode,
       dataDirs: this.o.dataDirs,
     });
-    this.o.log?.info(`engine configured (${s.models.length} model${s.models.length === 1 ? '' : 's'}, approval mode ${s.permissionMode})`);
+    this.o.log?.info(`engine configured (${models.length} model${models.length === 1 ? '' : 's'}, approval mode ${s.permissionMode})`);
     return true;
   }
 
@@ -119,8 +132,14 @@ export class SettingsService {
   private async list(apiKey: string): Promise<ConnectionTestResult> {
     this.o.onSecret?.(apiKey);
     const r = await this.o.engine.request('connection.test', { url: this.o.endpointUrl, apiKey });
-    if (r.ok && r.models.length === 0) return { ok: false, models: [], reason: 'no_models', message: 'The service lists no models for this key.' };
-    return r;
+    if (!r.ok) return r;
+    // Only the models the app may use: the others the service lists for this key are dropped here, before anything is saved.
+    const models = r.models.filter((m) => this.isAllowed(m.id));
+    if (models.length === 0) {
+      const message = r.models.length === 0 ? 'The service lists no models for this key.' : `The service does not offer ${this.o.allowedModels?.join(', ')} for this key.`;
+      return { ok: false, models: [], reason: 'no_models', message };
+    }
+    return { ...r, models };
   }
 
   /** The service's list replaces the saved one; what the app knew about a model it still offers (its context size) is kept. */

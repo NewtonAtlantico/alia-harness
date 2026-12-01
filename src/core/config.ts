@@ -17,6 +17,11 @@ export interface AliaConfig {
   apiKey: string;
   apiType: string;
   models: AliaModelConfig[];
+  /**
+   * Only the models listed in `models` can be used. Without it, any model the endpoint serves can be selected by id
+   * (`/model <id>`) and is listed next to the configured ones. Set it to keep a deployment on a fixed set of models.
+   */
+  onlyConfiguredModels?: boolean;
 }
 
 /**

@@ -97,7 +97,8 @@ export class ToolRegistry {
       return `${CANCELLED_OUTPUT_PREFIX} Tool "${name}" was not run because the run was cancelled.`;
     }
 
-    const tool = this.tools.get(name);
+    // `get` also looks at the dynamic source: a tool the model was offered (an MCP tool) must be runnable too.
+    const tool = this.get(name);
     if (!tool) {
       const why = this.withheld.get(name);
       if (why) return `Error: ${why}`;
