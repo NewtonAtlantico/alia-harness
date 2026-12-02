@@ -16,6 +16,9 @@ import { GateCard } from './GateCard';
 import { InteractionCards } from './InteractionCards';
 import { ArchitecturePanel } from './ArchitecturePanel';
 import { FinalReport } from './FinalReport';
+import { ImplementationRun } from './ImplementationRun';
+import { ImplementationSetup } from './ImplementationSetup';
+import { implScreenFor } from '../lib/implementation';
 import { PipelineHeader } from './PipelineHeader';
 import { SpecsPanel } from './SpecsPanel';
 import { architectureFor, specsFor, stagePanelFor } from '../lib/stagePanels';
@@ -179,7 +182,10 @@ export function ConversationPane({ conversation, states, loading, intro, configu
   const stage = idle && view ? stagePanelFor(view) : null;
   const arch = stage === 'architecture' && view ? architectureFor(view) : null;
   const specs = stage === 'specs' && view ? specsFor(view) : null;
-  const done = idle && !!view && view.status.next.kind === 'complete';
+  // Once the backlog is complete, stage 5 (when someone asked for it) takes the report's place: gate 4, then the run.
+  const implScreen = idle && view ? implScreenFor(view) : null;
+  const done = idle && !!view && view.status.next.kind === 'complete' && !implScreen;
+  const by = defaultOwner.trim() || 'Usuário';
   const resume = useCallback(async () => {
     setResuming(true);
     setPipelineError(undefined);
@@ -253,7 +259,9 @@ export function ConversationPane({ conversation, states, loading, intro, configu
             : undefined
         }
       />
-      {done && view && <FinalReport view={view} sessionId={info.id} project={info.workspace} onOpen={(file) => void openFile(file)} onStarted={onStarted} />}
+      {done && view && <FinalReport view={view} sessionId={info.id} project={info.workspace} by={by} onOpen={(file) => void openFile(file)} onStarted={onStarted} onChanged={reload} />}
+      {implScreen === 'setup' && view && <ImplementationSetup key={`setup:${info.id}`} view={view} sessionId={info.id} project={info.workspace} by={by} onChanged={reload} onStarted={onStarted} />}
+      {implScreen === 'run' && view && <ImplementationRun view={view} sessionId={info.id} by={by} onChanged={reload} onStarted={onStarted} />}
       {arch && <ArchitecturePanel data={arch} sessionId={info.id} onOpen={(file) => void openFile(file)} />}
       {specs && <SpecsPanel key={info.id} data={specs} sessionId={info.id} by={defaultOwner.trim() || 'Usuário'} onChanged={reload} onResume={resume} onStarted={onStarted} />}
       {card && !(stage === 'specs' && card.ready) && <GateCard key={card.gate} card={card} sessionId={info.id} defaultOwner={defaultOwner} onChanged={reload} onResume={resume} title={stage === 'architecture' ? t.run.arch.reviewTitle : undefined} chip={stage === 'architecture' ? arch?.recommendation : undefined} follows={stage !== 'specs'} />}

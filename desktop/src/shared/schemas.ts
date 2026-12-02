@@ -13,6 +13,8 @@ const specSlug = z.string().min(1).max(200).regex(/^[\w.-]+$/, 'not a valid spec
 const relPath = z.string().min(1).max(1024);
 const flowId = z.string().min(1).max(100).regex(/^[\w.-]+$/, 'not a valid flow id');
 const limit = z.number().int().min(1).max(500);
+/** A project command the user typed at gate 4 (`npm test`): one line. */
+const command = z.string().trim().min(1).max(500).regex(/^[^\r\n]*$/, 'a command is one line');
 const paths = z.array(relPath).max(1000);
 
 export const MAX_PROMPT_CHARS = 200_000;
@@ -136,6 +138,21 @@ export const rendererSchemas = {
   'jira.getTarget': strict({ projectPath }),
   'jira.setTarget': strict({ projectPath, target: z.union([jiraTarget, z.null()]) }),
   'pipeline.approveGate': strict({ sessionId, gate: z.enum(['G1', 'G2', 'G3']) }),
+  'pipeline.implementation.preflight': strict({ projectPath }),
+  'pipeline.implementation.request': strict({ sessionId, by: z.string().trim().min(1).max(200) }),
+  'pipeline.implementation.cancel': strict({ sessionId }),
+  'pipeline.implementation.start': strict({
+    sessionId,
+    config: strict({
+      scope: z.enum(['task', 'slice', 'spec', 'backlog']),
+      target: z.string().trim().min(1).max(500).optional(),
+      commits: z.boolean(),
+      branching: z.enum(['current', 'per_slice']),
+      commands: strict({ test: command.optional(), lint: command.optional(), typecheck: command.optional(), build: command.optional() }),
+    }),
+    by: z.string().trim().min(1).max(200),
+  }),
+  'pipeline.implementation.decide': strict({ sessionId, gate: z.string().min(1).max(200), answer: z.string().trim().min(1).max(5000), by: z.string().trim().min(1).max(200) }),
   'settings.get': none,
   'settings.update': strict({
     displayName: z.string().trim().max(100).optional(),

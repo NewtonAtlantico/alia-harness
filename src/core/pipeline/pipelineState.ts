@@ -172,6 +172,103 @@ export interface PipelineCheck {
   date?: string;
 }
 
+// ------------------------------------------------------------------------------------ stage 5 (optional)
+
+/** What one run of the implementation covers: a task, a slice, a spec or the whole backlog. */
+export type ImplScope = 'task' | 'slice' | 'spec' | 'backlog';
+/** Work on the branch the project is on, or open one branch per slice. */
+export type ImplBranching = 'current' | 'per_slice';
+/**
+ * `configuring`: the user asked to implement and gate 4 (scope, commits, branch, commands) is waiting for them.
+ * `running`: the skill works through the scope. `stopped`: the user stopped it (it can be started again). `done`: the scope is finished.
+ */
+export type ImplStatus = 'configuring' | 'running' | 'stopped' | 'done';
+export type ImplTaskStatus = 'todo' | 'in_progress' | 'done' | 'blocked';
+/** The skill's steps for each task, in order. */
+export const IMPL_STEPS = ['pick', 'plan', 'tests', 'implement', 'verify', 'review', 'close'] as const;
+export type ImplStep = (typeof IMPL_STEPS)[number];
+/** The skill's own gates: A task not ready, B spec conflict, C bigger than estimated, D stuck, E dependency drift. */
+export const IMPL_GATES = ['A', 'B', 'C', 'D', 'E'] as const;
+export type ImplGateKind = (typeof IMPL_GATES)[number];
+/** Where a decision at an implementation gate sends the pipeline: back to the tasks, back to the specs, a stop, or on. */
+export type ImplRoute = 'tasks' | 'specs' | 'stop' | 'continue';
+export type ImplCheckStatus = 'pass' | 'fail' | 'skipped';
+
+export interface ImplementationConfig {
+  scope: ImplScope;
+  /** What the scope names: a task id, a slice (`<spec slug>#<slice>`) or a spec slug. Absent for the whole backlog. */
+  target?: string;
+  /** Commit after each finished task (never without the user opting in). */
+  commits: boolean;
+  branching: ImplBranching;
+  /** The project's own commands, read from the repository or typed by the user. A command nobody could find is absent. */
+  commands: { test?: string; lint?: string; typecheck?: string; build?: string };
+  by?: string;
+  date?: string;
+}
+
+export interface ImplementationTask {
+  /** The task's id in its file ("4.1"), or its title when it has none. */
+  task: string;
+  /** The spec (task file slug) it belongs to. */
+  spec?: string;
+  title?: string;
+  status: ImplTaskStatus;
+  /** The step it is at (in progress) or stopped at (blocked). */
+  step?: ImplStep;
+  /** The 3-7 line plan: files to create or change and the criterion each serves. */
+  plan: string[];
+  /** Verification, in the skill's order (task tests, affected suite, lint, typecheck, build, independent verification). */
+  checks: Array<{ key: string; status: ImplCheckStatus; detail?: string }>;
+  /** Acceptance criterion -> the test or check that proves it. */
+  evidence: Array<{ criterion: string; proof: string }>;
+  /** Reviews run on the diff (`code-review`, `eng-security-review`...) and what they found. */
+  reviews: Array<{ skill: string; result: string }>;
+  /** Flags raised (independent verification, findings not fixed, deviations from the plan). */
+  flags: string[];
+  commit?: string;
+  blockedReason?: string;
+  updatedAt?: string;
+}
+
+export interface ImplementationGateOption {
+  id: string;
+  label: string;
+  detail?: string;
+  recommended?: boolean;
+  route?: ImplRoute;
+}
+
+export interface ImplementationGate {
+  id: string;
+  gate: ImplGateKind;
+  /** The task it stopped at. */
+  task: string;
+  spec?: string;
+  /** What happened, in a sentence or two. */
+  prompt: string;
+  /** What was (and was not) done because of it. */
+  detail?: string;
+  options: ImplementationGateOption[];
+  status: 'open' | 'answered';
+  answer?: string;
+  answerLabel?: string;
+  by?: string;
+  date?: string;
+}
+
+/** Stage 5, absent until the user asks to implement the backlog. */
+export interface ImplementationState {
+  status: ImplStatus;
+  config?: ImplementationConfig;
+  tasks: ImplementationTask[];
+  gates: ImplementationGate[];
+  /** End-of-slice and end-of-spec findings ("the slice 2 demo worked end to end"). */
+  notes: string[];
+  requestedBy?: string;
+  requestedAt?: string;
+}
+
 export interface PipelineState {
   version: 1;
   updatedAt: string;
@@ -193,6 +290,8 @@ export interface PipelineState {
   specs: SpecSummary[];
   /** Checks recorded with `set_check`, by key. */
   checks: PipelineCheck[];
+  /** Stage 5 (optional): present once the user asked to implement the backlog. */
+  implementation?: ImplementationState;
 }
 
 export class PipelineStateError extends Error {
@@ -264,8 +363,28 @@ export function normalizeState(raw: unknown): PipelineState {
       constraints: Array.isArray(x?.constraints) ? x.constraints : [],
     })),
     checks: list(raw.checks, 'checks'),
+    ...(isObject(raw.implementation) ? { implementation: normalizeImplementation(raw.implementation) } : {}),
   };
   return state;
+}
+
+const IMPL_STATUSES: ImplStatus[] = ['configuring', 'running', 'stopped', 'done'];
+const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+
+function normalizeImplementation(raw: Record<string, any>): ImplementationState {
+  return {
+    status: IMPL_STATUSES.includes(raw.status) ? raw.status : 'configuring',
+    ...(isObject(raw.config) ? { config: { ...raw.config, commands: isObject(raw.config.commands) ? raw.config.commands : {} } as ImplementationConfig } : {}),
+    tasks: arr(raw.tasks)
+      .filter(isObject)
+      .map((t) => ({ ...t, plan: arr(t.plan), checks: arr(t.checks), evidence: arr(t.evidence), reviews: arr(t.reviews), flags: arr(t.flags) }) as ImplementationTask),
+    gates: arr(raw.gates)
+      .filter(isObject)
+      .map((g) => ({ ...g, options: arr(g.options) }) as ImplementationGate),
+    notes: arr(raw.notes).filter((n) => typeof n === 'string'),
+    ...(typeof raw.requestedBy === 'string' ? { requestedBy: raw.requestedBy } : {}),
+    ...(typeof raw.requestedAt === 'string' ? { requestedAt: raw.requestedAt } : {}),
+  };
 }
 
 // ------------------------------------------------------------------------------------ progress
@@ -307,6 +426,7 @@ const OP_NAMES = [
   'set_project', 'set_flow', 'add_input', 'set_stage', 'add_question', 'answer_question', 'defer_question', 'reopen_question',
   'set_gate', 'set_spec_review', 'add_assumption', 'add_decision', 'add_adr', 'add_note', 'mark_stale',
   'set_architecture', 'set_adr_alignment', 'set_spec', 'set_check',
+  'request_implementation', 'set_implementation', 'cancel_implementation', 'set_impl_task', 'raise_impl_gate', 'resolve_impl_gate', 'add_impl_note',
 ];
 const RECOMMENDATIONS: ArchitectureRecommendation[] = ['approve', 'approve_with_notes', 'request_changes'];
 const ALIGNMENTS: AdrAlignmentStatus[] = ['aligned', 'misaligned'];
@@ -315,6 +435,21 @@ const STAGE_STATUSES: StageStatus[] = ['pending', 'running', 'done', 'blocked', 
 const QUESTION_KINDS: QuestionKind[] = ['choice', 'text', 'confirm'];
 const CATEGORIES: QuestionCategory[] = ['open_question', 'contradiction', 'low_confidence', 'blocker'];
 const REVIEW_STATUSES: SpecReviewStatus[] = ['draft', 'in_review', 'reviewed'];
+const IMPL_SCOPES: ImplScope[] = ['task', 'slice', 'spec', 'backlog'];
+const IMPL_BRANCHING: ImplBranching[] = ['current', 'per_slice'];
+const IMPL_COMMANDS = ['test', 'lint', 'typecheck', 'build'] as const;
+const IMPL_TASK_STATUSES: ImplTaskStatus[] = ['todo', 'in_progress', 'done', 'blocked'];
+const IMPL_CHECK_STATUSES: ImplCheckStatus[] = ['pass', 'fail', 'skipped'];
+const IMPL_ROUTES: ImplRoute[] = ['tasks', 'specs', 'stop', 'continue'];
+
+/** Why the backlog cannot go to stage 5 yet (a stage not done, a gate not passed), or undefined when it can. */
+export function backlogNotReady(state: PipelineState): string | undefined {
+  for (const s of state.stages) {
+    if (s.status !== 'done') return `stage ${s.stage} is ${s.status}, not done`;
+    if (s.gate && gateProgress(state, s.gate).status !== 'passed') return `gate ${s.gate} has not passed`;
+  }
+  return undefined;
+}
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -676,6 +811,215 @@ export function applyOps(
         break;
       }
 
+      case 'request_implementation': {
+        const why = backlogNotReady(state);
+        if (why) return fail(`stage 5 cannot be requested: ${why}`);
+        const impl = state.implementation;
+        if (impl?.status === 'running') return fail('the implementation is already running');
+        if (impl && impl.gates.some((g) => g.status === 'open')) return fail('the implementation has an open gate; decide it first');
+        state.implementation = {
+          status: 'configuring',
+          ...(impl?.config ? { config: impl.config } : {}),
+          tasks: impl?.tasks ?? [],
+          gates: impl?.gates ?? [],
+          notes: impl?.notes ?? [],
+          ...(str(op.by) ? { requestedBy: str(op.by) } : {}),
+          requestedAt: ctx.now.toISOString(),
+        };
+        break;
+      }
+
+      case 'set_implementation': {
+        const impl = state.implementation;
+        if (!impl) return fail('stage 5 was not requested: the user asks for it first (request_implementation)');
+        const touchesConfig = ['scope', 'target', 'commits', 'branching', 'commands'].some((k) => op[k] !== undefined);
+        if (touchesConfig) {
+          const config = impl.config;
+          const scope = op.scope ?? config?.scope ?? 'slice';
+          if (!IMPL_SCOPES.includes(scope)) return fail(`"scope" must be one of: ${IMPL_SCOPES.join(', ')}`);
+          const target = op.target === undefined ? config?.target : str(op.target);
+          if (scope !== 'backlog' && !target) return fail(`a "${scope}" scope needs a "target" (${scope === 'task' ? 'the task id' : scope === 'spec' ? 'the spec slug' : '"<spec slug>#<slice>"'})`);
+          const commits = op.commits === undefined ? (config?.commits ?? false) : op.commits;
+          if (typeof commits !== 'boolean') return fail('"commits" must be true or false');
+          const branching = op.branching ?? config?.branching ?? 'current';
+          if (!IMPL_BRANCHING.includes(branching)) return fail(`"branching" must be one of: ${IMPL_BRANCHING.join(', ')}`);
+          const commands: ImplementationConfig['commands'] = { ...(config?.commands ?? {}) };
+          if (op.commands !== undefined) {
+            if (!isObject(op.commands)) return fail('"commands" must be an object with test, lint, typecheck and build');
+            for (const k of IMPL_COMMANDS) {
+              if (!(k in op.commands)) continue;
+              const v = str(op.commands[k]);
+              if (v) commands[k] = v;
+              else delete commands[k];
+            }
+          }
+          const by = str(op.by) ?? config?.by;
+          impl.config = { scope, ...(scope !== 'backlog' && target ? { target } : {}), commits, branching, commands, ...(by ? { by } : {}), date: str(op.date) ?? day(ctx.now) };
+        }
+        if (op.status !== undefined) {
+          if (!IMPL_STATUSES.includes(op.status)) return fail(`"status" must be one of: ${IMPL_STATUSES.join(', ')}`);
+          if (op.status === 'running') {
+            const why = backlogNotReady(state);
+            if (why) return fail(`stage 5 cannot run: ${why}`);
+            if (!impl.config) return fail('stage 5 cannot run before it is configured (scope, commits, branching, commands)');
+          }
+          if (op.status === 'done' && impl.gates.some((g) => g.status === 'open')) return fail('stage 5 cannot be done while a gate is open');
+          impl.status = op.status;
+        }
+        break;
+      }
+
+      case 'cancel_implementation': {
+        const impl = state.implementation;
+        if (!impl) break;
+        if (impl.status !== 'configuring') return fail(`only a request that is still being configured can be cancelled (it is ${impl.status}); stop it with set_implementation status "stopped"`);
+        // Nothing was implemented: the request is forgotten. Otherwise the work done is kept, and the stage is stopped.
+        if (impl.tasks.length === 0 && impl.gates.length === 0 && impl.notes.length === 0) delete state.implementation;
+        else impl.status = 'stopped';
+        break;
+      }
+
+      case 'set_impl_task': {
+        const impl = state.implementation;
+        if (!impl || impl.status !== 'running') return fail('stage 5 is not running: tasks are recorded only while it runs');
+        const id = str(op.task);
+        if (!id) return fail('"task" is required (the task id, such as "1.2", or its title)');
+        const spec = str(op.spec);
+        const at = impl.tasks.findIndex((x) => x.task === id && (!spec || !x.spec || x.spec === spec));
+        const prev = at >= 0 ? impl.tasks[at] : undefined;
+        const status = op.status ?? prev?.status ?? 'in_progress';
+        if (!IMPL_TASK_STATUSES.includes(status)) return fail(`"status" must be one of: ${IMPL_TASK_STATUSES.join(', ')}`);
+        if (op.step !== undefined && !(IMPL_STEPS as readonly string[]).includes(op.step)) return fail(`"step" must be one of: ${IMPL_STEPS.join(', ')}`);
+        const reason = str(op.reason) ?? prev?.blockedReason;
+        if (status === 'blocked' && !reason) return fail('a "blocked" task needs a "reason"');
+        const listOf = <T>(v: unknown, item: (x: any) => T | undefined): T[] | undefined => {
+          if (!Array.isArray(v)) return undefined;
+          const out: T[] = [];
+          for (const x of v) {
+            const it = item(x);
+            if (it === undefined) return undefined;
+            out.push(it);
+          }
+          return out;
+        };
+        const specOf = spec ?? prev?.spec;
+        const titleOf = str(op.title) ?? prev?.title;
+        const task: ImplementationTask = {
+          task: id,
+          ...(specOf ? { spec: specOf } : {}),
+          ...(titleOf ? { title: titleOf } : {}),
+          status,
+          plan: prev?.plan ?? [],
+          checks: prev?.checks ?? [],
+          evidence: prev?.evidence ?? [],
+          reviews: prev?.reviews ?? [],
+          flags: prev?.flags ?? [],
+          ...(prev?.commit ? { commit: prev.commit } : {}),
+          updatedAt: ctx.now.toISOString(),
+        };
+        const step = status === 'done' ? 'close' : (op.step ?? prev?.step);
+        if (step) task.step = step;
+        if (op.plan !== undefined) {
+          const plan = strList(op.plan);
+          if (!plan) return fail('"plan" must be a list of lines');
+          task.plan = plan;
+        }
+        if (op.checks !== undefined) {
+          const checks = listOf(op.checks, (x) => (str(x?.key) && IMPL_CHECK_STATUSES.includes(x?.status) ? { key: str(x.key)!, status: x.status as ImplCheckStatus, ...(str(x.detail) ? { detail: str(x.detail) } : {}) } : undefined));
+          if (!checks) return fail('"checks" must be a list of { key, status: pass|fail|skipped, detail }');
+          task.checks = checks;
+        }
+        if (op.evidence !== undefined) {
+          const evidence = listOf(op.evidence, (x) => (str(x?.criterion) && str(x?.proof) ? { criterion: str(x.criterion)!, proof: str(x.proof)! } : undefined));
+          if (!evidence) return fail('"evidence" must be a list of { criterion, proof }: the acceptance criterion and the test or check that proves it');
+          task.evidence = evidence;
+        }
+        if (op.reviews !== undefined) {
+          const reviews = listOf(op.reviews, (x) => (str(x?.skill) && str(x?.result) ? { skill: str(x.skill)!, result: str(x.result)! } : undefined));
+          if (!reviews) return fail('"reviews" must be a list of { skill, result }');
+          task.reviews = reviews;
+        }
+        if (op.flags !== undefined) {
+          const flags = strList(op.flags);
+          if (!flags) return fail('"flags" must be a list of short texts');
+          task.flags = flags;
+        }
+        if (op.commit !== undefined) {
+          const commit = str(op.commit);
+          if (commit && !impl.config?.commits) return fail('the user did not opt in to commits: do not commit, and record no commit');
+          if (commit) task.commit = commit;
+          else delete task.commit;
+        }
+        if (status === 'done') {
+          if (task.evidence.length === 0) return fail('a task is done only with evidence: record which test or check proves each acceptance criterion ("evidence")');
+          if (impl.gates.some((g) => g.status === 'open' && g.task === id)) return fail(`task ${id} has an open gate; it cannot be done before the user decides`);
+          if (task.checks.some((c) => c.status === 'fail')) return fail('a task with a failing check is not done');
+        }
+        if (status === 'blocked') task.blockedReason = reason;
+        if (at >= 0) impl.tasks[at] = task;
+        else impl.tasks.push(task);
+        break;
+      }
+
+      case 'raise_impl_gate': {
+        const impl = state.implementation;
+        if (!impl || impl.status !== 'running') return fail('stage 5 is not running');
+        const id = str(op.id);
+        const gate = typeof op.gate === 'string' ? op.gate.trim().toUpperCase() : '';
+        const task = str(op.task);
+        const prompt = str(op.prompt);
+        if (!id) return fail('"id" is required (a short unique id such as "c-4.1")');
+        if (!(IMPL_GATES as readonly string[]).includes(gate)) return fail(`"gate" must be one of: ${IMPL_GATES.join(', ')} (A task not ready, B spec conflict, C bigger than estimated, D stuck, E dependency drift)`);
+        if (!task) return fail('"task" is required: the task it stopped at');
+        if (!prompt) return fail('"prompt" is required: what happened, for the user');
+        if (!Array.isArray(op.options) || op.options.length < 2) return fail('a gate needs at least two "options" for the user to choose from');
+        const options: ImplementationGateOption[] = [];
+        for (const o of op.options) {
+          const oid = str(o?.id);
+          const label = str(o?.label);
+          if (!oid || !label) return fail('every option needs an "id" and a "label"');
+          if (o.route !== undefined && !IMPL_ROUTES.includes(o.route)) return fail(`an option's "route" must be one of: ${IMPL_ROUTES.join(', ')}`);
+          if (options.some((x) => x.id === oid)) return fail(`two options have the id "${oid}"`);
+          options.push({ id: oid, label, ...(str(o.detail) ? { detail: str(o.detail) } : {}), ...(o.recommended === true ? { recommended: true } : {}), ...(o.route ? { route: o.route } : {}) });
+        }
+        const spec = str(op.spec);
+        if (options.some((o) => o.route === 'specs') && !spec) return fail('an option that goes back to the specs needs the gate\'s "spec" (its slug)');
+        const existing = impl.gates.findIndex((g) => g.id === id);
+        if (existing >= 0 && impl.gates[existing].status !== 'open') return fail(`gate "${id}" was already decided; raise a new one with another id`);
+        const row: ImplementationGate = { id, gate: gate as ImplGateKind, task, ...(spec ? { spec } : {}), prompt, ...(str(op.detail) ? { detail: str(op.detail) } : {}), options, status: 'open' };
+        if (existing >= 0) impl.gates[existing] = row;
+        else impl.gates.push(row);
+        break;
+      }
+
+      case 'resolve_impl_gate': {
+        const impl = state.implementation;
+        const id = str(op.id);
+        if (!id) return fail('"id" is required');
+        const gate = impl?.gates.find((g) => g.id === id);
+        if (!impl || !gate) return fail(`there is no implementation gate "${id}"`);
+        if (gate.status !== 'open') return fail(`gate "${id}" was already decided`);
+        const answer = str(op.answer);
+        if (!answer) return fail('"answer" is required: an option id, or the user\'s own words');
+        const option = gate.options.find((o) => o.id === answer);
+        gate.status = 'answered';
+        gate.answer = answer;
+        if (option) gate.answerLabel = option.label;
+        const by = str(op.by);
+        if (by) gate.by = by;
+        gate.date = str(op.date) ?? day(ctx.now);
+        if (option?.route === 'stop') impl.status = 'stopped';
+        break;
+      }
+
+      case 'add_impl_note': {
+        const text = str(op.text);
+        if (!text) return fail('"text" is required');
+        if (!state.implementation) return fail('stage 5 was not requested');
+        state.implementation.notes.push(text);
+        break;
+      }
+
       case 'mark_stale': {
         const after = stageNumber(op.after_stage);
         const reason = str(op.reason);
@@ -725,6 +1069,14 @@ export function renderStateMd(state: PipelineState, tasks?: TaskStats): string {
     const status = s.status === 'blocked' ? `blocked: ${cell(s.blockedReason)}` : s.status === 'stale' ? `stale: ${cell(s.staleReason)}` : s.status;
     const derived = s.stage === 4 && tasks && tasks.taskCount > 0 ? ` (${tasks.taskCount} tasks, ${tasks.points} points)` : '';
     out.push(`| ${s.stage} | ${s.skill} | ${status} | ${cell(s.artifact)}${derived} | ${gateCell(state, s.gate)} |`);
+  }
+  const impl = state.implementation;
+  if (impl) {
+    const flow = getFlow(state.flow);
+    const open = impl.gates.filter((g) => g.status === 'open').length;
+    const done = impl.tasks.filter((x) => x.status === 'done').length;
+    const status = `${impl.status}${impl.tasks.length > 0 ? ` (${done} task${done === 1 ? '' : 's'} done)` : ''}`;
+    out.push(`| 5 (optional) | ${flow.implementation.skill} | ${status} | ${cell(flow.implementation.artifact)} | G4: ${impl.config ? 'configured' : 'open'}; gates A–E: ${open} open |`);
   }
 
   const open = state.gates.flatMap((g) => g.questions.filter((q) => q.status === 'open').map((q) => ({ g, q })));
@@ -777,8 +1129,38 @@ export function renderStateMd(state: PipelineState, tasks?: TaskStats): string {
   if (tasks && tasks.problems.length > 0) {
     out.push('', '## Backlog problems', ...tasks.problems.map((p) => `- ${p}`));
   }
+  if (impl) out.push('', ...renderImplementation(impl));
   if (state.notes.length > 0) out.push('', '## Notes', ...state.notes.map((n) => `- ${n.replace(/\s*\n\s*/g, ' ')}`));
   return out.join('\n') + '\n';
+}
+
+function renderImplementation(impl: ImplementationState): string[] {
+  const out: string[] = ['## Implementation (stage 5)', `**Status:** ${impl.status}${impl.requestedBy ? ` · requested by ${cell(impl.requestedBy)}` : ''}`];
+  const c = impl.config;
+  if (c) {
+    out.push(`**Scope:** ${c.scope}${c.target ? ` (${cell(c.target)})` : ''} · **Commits:** ${c.commits ? 'one per finished task' : 'no'} · **Branch:** ${c.branching === 'per_slice' ? 'one per slice' : 'current'}`);
+    const cmds = IMPL_COMMANDS.map((k) => `${k} ${c.commands[k] ? `\`${c.commands[k]}\`` : '—'}`);
+    out.push(`**Commands:** ${cmds.join(' · ')}`);
+  }
+  if (impl.tasks.length > 0) {
+    out.push('', '| Task | Spec | Status | Step | Evidence | Commit |', '|---|---|---|---|---|---|');
+    for (const x of impl.tasks) {
+      const status = x.status === 'blocked' ? `blocked: ${cell(x.blockedReason)}` : x.status;
+      out.push(`| ${cell(x.task)}${x.title ? ` ${cell(x.title)}` : ''} | ${cell(x.spec ?? '')} | ${status} | ${x.step ?? ''} | ${x.evidence.length} | ${cell(x.commit ?? '')} |`);
+    }
+  }
+  const open = impl.gates.filter((g) => g.status === 'open');
+  if (open.length > 0) {
+    out.push('', '| Gate | Task | Question |', '|---|---|---|');
+    for (const g of open) out.push(`| ${g.gate} (${cell(g.id)}) | ${cell(g.task)} | ${cell(g.prompt)} |`);
+  }
+  const decided = impl.gates.filter((g) => g.status === 'answered');
+  if (decided.length > 0) {
+    out.push('', '| Gate | Task | Decision | By | Date |', '|---|---|---|---|---|');
+    for (const g of decided) out.push(`| ${g.gate} (${cell(g.id)}) | ${cell(g.task)} | ${cell(g.answerLabel ?? g.answer)} | ${cell(g.by ?? '')} | ${cell(g.date ?? '')} |`);
+  }
+  if (impl.notes.length > 0) out.push('', ...impl.notes.map((n) => `- ${n.replace(/\s*\n\s*/g, ' ')}`));
+  return out;
 }
 
 // ------------------------------------------------------------------------------------ store

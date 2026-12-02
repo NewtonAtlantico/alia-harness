@@ -16,7 +16,24 @@ const MARK: Record<string, string> = { pass: '✓', fail: '✗', unknown: '?' };
  * and writes drafts only after the user confirms. With Jira connected (an MCP server and a project chosen for this project) the
  * primary action is "Publicar no Jira", which asks first and then runs the same publish with the Jira destination.
  */
-export function FinalReport({ view, sessionId, project, onOpen, onStarted }: { view: PipelineView; sessionId: string; project: string; onOpen: (path: string) => void; onStarted: () => void }) {
+export function FinalReport({
+  view,
+  sessionId,
+  project,
+  by,
+  onOpen,
+  onStarted,
+  onChanged,
+}: {
+  view: PipelineView;
+  sessionId: string;
+  project: string;
+  /** Who asks for stage 5 (the user's name). */
+  by: string;
+  onOpen: (path: string) => void;
+  onStarted: () => void;
+  onChanged: () => Promise<void> | void;
+}) {
   const [asking, setAsking] = useState<IssuePublishingStatus>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string>();
@@ -38,6 +55,21 @@ export function FinalReport({ view, sessionId, project, onOpen, onStarted }: { v
     } catch (err) {
       setAsking(undefined);
       setError(t.run.report.failed(errorText(err)));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const impl = view.status.implementation;
+  /** "Implementar": stage 5 is asked for in the user's name, and gate 4 (its configuration) takes this screen's place. */
+  const implement = async () => {
+    setWorking(true);
+    setError(undefined);
+    try {
+      await window.alia.request('pipeline.implementation.request', { sessionId, by });
+      await onChanged();
+    } catch (err) {
+      setError(t.run.impl.failed(errorText(err)));
     } finally {
       setWorking(false);
     }
@@ -140,18 +172,42 @@ export function FinalReport({ view, sessionId, project, onOpen, onStarted }: { v
         </>
       )}
 
-      <div className="actions follow">
-        <button type="button" className="btn" onClick={() => onOpen('docs/tasks')} disabled={!view.artifacts.some((a) => a.stage === 4 && a.exists)}>
-          {t.run.report.openTasks}
-        </button>
-        <JiraPublish projectPath={project} jira={jira} tasks={report.tasks} points={report.points} working={working} disabled={!canPublish(report)} onPublish={() => void publish(false, 'jira')} onError={setError}>
-          <button type="button" className="btn primary" disabled={working || !canPublish(report)} aria-describedby="publish-why" onClick={() => void publish(false)} data-testid="publish-issues">
-            {working ? t.run.report.publishing : t.run.report.publish}
+      <div className="next-steps" data-testid="next-steps">
+        <div className="row">
+          <h3 className="grow">{t.run.report.nextSteps}</h3>
+          <button type="button" className="link-btn" onClick={() => onOpen('docs/tasks')} disabled={!view.artifacts.some((a) => a.stage === 4 && a.exists)}>
+            {t.run.report.viewTasks}
           </button>
-        </JiraPublish>
-        <span id="publish-why" className="hint">
-          {!canPublish(report) ? t.run.report.publishBlocked : jira.ready ? t.jira.hintConnected(jira.target?.projectKey ?? '') : jira.loaded ? t.jira.hint : t.run.report.publishHint}
-        </span>
+        </div>
+        <div className="next-step">
+          <div className="grow">
+            <strong>{t.run.report.publishTitle}</strong>
+            <p id="publish-why" className="hint">
+              {!canPublish(report) ? t.run.report.publishBlocked : jira.ready ? t.jira.hintConnected(jira.target?.projectKey ?? '') : jira.loaded ? t.jira.hint : t.run.report.publishText}
+            </p>
+          </div>
+          <div className="actions">
+            <JiraPublish projectPath={project} jira={jira} tasks={report.tasks} points={report.points} working={working} disabled={!canPublish(report)} onPublish={() => void publish(false, 'jira')} onError={setError}>
+              <button type="button" className="btn primary" disabled={working || !canPublish(report)} aria-describedby="publish-why" onClick={() => void publish(false)} data-testid="publish-issues">
+                {working ? t.run.report.publishing : t.run.report.publish}
+              </button>
+            </JiraPublish>
+          </div>
+        </div>
+        <div className="next-step" data-testid="implement-row">
+          <div className="grow">
+            <strong>{t.run.report.implementTitle}</strong> <span className="chip small">{t.run.report.implementTag}</span>
+            <p id="implement-why" className="hint">
+              {!canPublish(report) ? t.run.report.implementBlocked : t.run.report.implementText(view.flow?.implementation?.skill ?? 'tasks-to-implementation')}
+            </p>
+            {impl && <p className="hint" data-testid="implement-status">{t.run.report.implementStatus(impl.done.tasks, impl.scope.tasks, impl.status)}</p>}
+          </div>
+          <div className="actions">
+            <button type="button" className="btn" disabled={working || !canPublish(report)} aria-describedby="implement-why" onClick={() => void implement()} data-testid="implement">
+              {working ? t.run.report.implementing : impl ? t.run.report.implementAgain : t.run.report.implement}
+            </button>
+          </div>
+        </div>
       </div>
       {error && (
         <p className="error" role="alert">

@@ -104,7 +104,9 @@ try {
   if (process.env.ALIA_SHOTS) await page.screenshot({ path: path.join(process.env.ALIA_SHOTS, 'report.png') });
 
   console.log('\n=== the finished pipeline ===');
-  check('the header says it is done, and every stage is approved', (await page.getByTestId('run-chip').innerText()) === 'Pipeline concluído' && (await page.locator('[data-step]').evaluateAll((els) => els.every((e) => e.getAttribute('data-state') === 'done'))));
+  check('the header says it is done, and every stage is approved', (await page.getByTestId('run-chip').innerText()) === 'Pipeline concluído' && (await page.locator('[data-step]:not([data-step="5"])').evaluateAll((els) => els.length === 5 && els.every((e) => e.getAttribute('data-state') === 'done'))));
+  check('stage 5 is optional, and ready to start', (await page.locator('[data-step="5"]').getAttribute('data-state')) === 'optional' && (await page.locator('[data-step="5"]').innerText()).includes('Opcional · pronto para iniciar'));
+  check('the next steps are publishing and, optionally, implementing', (await report().getByTestId('next-steps').innerText()).includes('Publicar as tarefas') && (await report().getByTestId('implement-row').innerText()).includes('Etapa 5 · opcional') && (await report().getByTestId('implement').isEnabled()));
   check('the final report has the totals of the design: 4 specs, 11 tarefas, 45 pontos, 3 ADRs', (await report().getByTestId('report-totals').innerText()) === '4 specs · 11 tarefas · 45 pontos · 3 ADRs');
   check('nothing blocks, and it says so', (await report().getByTestId('report-clear').innerText()).includes('Nada bloqueado') && (await report().getByTestId('report-blocked').count()) === 0);
 
@@ -136,9 +138,9 @@ try {
 
   console.log('\n=== assumptions, ADRs and the tasks folder ===');
   check('assumptions come with their owner, and the ADRs are listed', (await report().locator('[data-assumption]').innerText()).includes('Sem multi-região no MVP') && (await report().locator('[data-assumption]').innerText()).includes('responsável: Ana') && (await report().locator('[data-adr]').count()) === 3);
-  await report().getByRole('button', { name: 'Abrir docs/tasks/' }).click();
+  await report().getByRole('button', { name: 'Ver tarefas criadas' }).click();
   await sleep(300);
-  check('"Abrir docs/tasks/" opens the folder with the system', (await opened()).some((f) => f.abs.endsWith(path.join('docs', 'tasks')) && f.how === 'open'), JSON.stringify(await opened()));
+  check('"Ver tarefas criadas" opens docs/tasks/ with the system', (await opened()).some((f) => f.abs.endsWith(path.join('docs', 'tasks')) && f.how === 'open'), JSON.stringify(await opened()));
 
   console.log('\n=== publishing without a tracker connection ===');
   const before = server.requests.length;

@@ -11,6 +11,10 @@
           "dependsOn": [],
           "unresolvedDependsOn": [],
           "resolvedDependsOn": [],
+          "criteria": {
+            "total": 2,
+            "checked": 0
+          },
           "slice": "Slice 1 — login corporativo ponta a ponta",
           "points": 3
         },
@@ -30,6 +34,10 @@
               "title": "Configurar cliente OIDC"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 1 — login corporativo ponta a ponta",
           "points": 5
         },
@@ -49,6 +57,10 @@
               "title": "Fluxo de login e callback"
             }
           ],
+          "criteria": {
+            "total": 2,
+            "checked": 0
+          },
           "slice": "Slice 2 — ciclo de vida da sessão",
           "points": 3
         }
@@ -77,6 +89,10 @@
               "title": "Fluxo de login e callback"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 1 — listar pedidos",
           "points": 5
         },
@@ -96,6 +112,10 @@
               "title": "GET /v1/orders com paginação por cursor"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 1 — listar pedidos",
           "points": 3
         },
@@ -115,6 +135,10 @@
               "title": "GET /v1/orders com paginação por cursor"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 2 — detalhe",
           "points": 3
         }
@@ -143,6 +167,10 @@
               "title": "Fluxo de login e callback"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 1 — abrir chamado ponta a ponta",
           "points": 5
         },
@@ -162,6 +190,10 @@
               "title": "POST /v1/tickets com Idempotency-Key"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 1 — abrir chamado ponta a ponta",
           "points": 3
         },
@@ -189,6 +221,10 @@
               "title": "Formulário de chamado"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 2 — confirmação",
           "points": 2
         }
@@ -224,6 +260,10 @@
               "title": "GET /v1/orders com paginação por cursor"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 1 — perfis",
           "points": 8
         },
@@ -241,6 +281,10 @@
               "title": "Perfis e permissões de parceiro"
             }
           ],
+          "criteria": {
+            "total": 1,
+            "checked": 0
+          },
           "slice": "Slice 2 — convite",
           "points": 5
         }

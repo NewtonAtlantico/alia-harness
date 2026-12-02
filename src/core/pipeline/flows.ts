@@ -31,6 +31,14 @@ export interface FlowStage {
   };
 }
 
+export interface FlowImplementation {
+  skill: string;
+  /** Where the skill keeps its progress, relative to the project. */
+  artifact: string;
+  label: string;
+  simple: { title: string; description: string };
+}
+
 export interface PipelineFlow {
   /** Stable id, stored in the project's state (`embrapii`). */
   id: string;
@@ -41,6 +49,11 @@ export interface PipelineFlow {
   /** The skill that orchestrates the stages (the pipeline skill). */
   orchestrator: string;
   stages: ReadonlyArray<FlowStage>;
+  /**
+   * Stage 5, optional: implementing the backlog from the task files, one task at a time. It runs only when the user asks for it
+   * (gate 4 configures it), after stage 4 and every gate; it is never part of what "the pipeline is complete" means.
+   */
+  implementation: FlowImplementation;
   /** Which skill reads each kind of input at the first stage. */
   intake: { documents: string; threads: string; brief: string };
 }
@@ -88,6 +101,12 @@ export const EMBRAPII_FLOW: PipelineFlow = {
       simple: { title: 'Planejar as entregas', description: 'Você recebe o plano e envia ao time técnico.', participates: false },
     },
   ],
+  implementation: {
+    skill: 'tasks-to-implementation',
+    artifact: 'docs/implementation/PROGRESS.md',
+    label: 'Implementação',
+    simple: { title: 'Construir com o alia', description: 'O alia programa as tarefas, uma por vez, com testes e revisão. Quem decide é o responsável técnico.' },
+  },
   intake: {
     documents: 'requirement-extraction-from-documents',
     threads: 'requirement-extraction-from-threads',

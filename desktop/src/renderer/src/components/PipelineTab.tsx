@@ -1,6 +1,7 @@
 import type { PipelineView } from '../../../shared/ipc';
 import { t } from '../i18n/pt-BR';
 import { stageLabel } from '../lib/pipelineRun';
+import { ImplementationPanel } from './ImplementationPanel';
 
 /**
  * The pipeline's side of the right panel: the artifacts of each stage (open with the system), the inputs with a warning for
@@ -16,6 +17,11 @@ export function PipelineTab({ view, onOpen, error }: { view?: PipelineView; onOp
         <p className="error" role="alert">
           {error}
         </p>
+      )}
+      {state.implementation && (
+        <div className="impl-panel" aria-label={t.run.impl.title}>
+          <ImplementationPanel view={view} onOpen={onOpen} />
+        </div>
       )}
       <section aria-labelledby="pt-artifacts">
         <h2 id="pt-artifacts">{t.run.panel.artifacts}</h2>

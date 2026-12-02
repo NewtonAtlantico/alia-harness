@@ -38,6 +38,11 @@ import {
   readJiraTarget,
   writeJiraTarget,
   type McpTestResult,
+  implementationPreflight,
+  implementationStartPrompt,
+  implementationDecisionPrompt,
+  orderedTasks,
+  slicesOf,
 } from 'alia-harness/core';
 import { previewFile } from './preview';
 import { readProjectMeta, writeProjectMeta } from './projectMeta';
@@ -605,8 +610,18 @@ export class EngineRuntime {
         const stat = fs.statSync(path.join(workspace, st.artifact), { throwIfNoEntry: false });
         return { stage: st.stage, path: st.artifact, exists: !!stat, isDir: !!stat?.isDirectory() };
       });
-      const report = state ? buildReport(state, new PipelineStateStore(workspace).tasks(), status.staleInputs) : undefined;
-      return { flow: getFlow(state?.flow), status, state, artifacts, markdownExists: fs.existsSync(path.join(workspace, 'docs', 'pipeline', 'STATE.md')), report };
+      const stats = state ? new PipelineStateStore(workspace).tasks() : undefined;
+      const report = state && stats ? buildReport(state, stats, status.staleInputs) : undefined;
+      const tasks = stats ? orderedTasks(stats) : undefined;
+      return {
+        flow: getFlow(state?.flow),
+        status,
+        state,
+        artifacts,
+        markdownExists: fs.existsSync(path.join(workspace, 'docs', 'pipeline', 'STATE.md')),
+        report,
+        ...(tasks ? { backlog: { tasks, slices: slicesOf(tasks) } } : {}),
+      };
     },
 
     'pipeline.answer': ({ sessionId, gate, answers, by }) => {
@@ -719,6 +734,94 @@ export class EngineRuntime {
       return { status: getPipelineStatus(e.workspace) };
     },
 
+    'pipeline.implementation.preflight': ({ projectPath }) => implementationPreflight(path.resolve(projectPath)),
+
+    'pipeline.implementation.request': ({ sessionId, by }) => {
+      const e = this.entry(sessionId);
+      if (e.busy) throw new Error('This conversation is running. Pause it before asking for the implementation.');
+      const result = new PipelineStateStore(e.workspace).apply([{ op: 'request_implementation', by }]);
+      if (!result.ok) throw new Error(result.error);
+      return { status: getPipelineStatus(e.workspace) };
+    },
+
+    'pipeline.implementation.cancel': ({ sessionId }) => {
+      const e = this.entry(sessionId);
+      if (e.busy) throw new Error('This conversation is running. Pause it first.');
+      const result = new PipelineStateStore(e.workspace).apply([{ op: 'cancel_implementation' }]);
+      if (!result.ok) throw new Error(result.error);
+      return { status: getPipelineStatus(e.workspace) };
+    },
+
+    'pipeline.implementation.start': async ({ sessionId, config, by }): Promise<{ started: true }> => {
+      const e = this.entry(sessionId);
+      if (e.busy) throw new Error('This conversation is already running. Stop it first, or wait for it to finish.');
+      // The preconditions are checked again here: the page may show an old answer, and the project may have changed since.
+      const preflight = implementationPreflight(e.workspace);
+      const failing = preflight.checks.filter((c) => c.state === 'fail');
+      if (failing.length > 0) throw new Error(`Stage 5 cannot start yet: ${failing.map((c) => `${c.key} (${c.items.join('; ') || 'failed'})`).join(', ')}.`);
+      if (!preflight.git.repo && (config.commits || config.branching === 'per_slice')) throw new Error('This project is not a git repository: commits and branches are not possible.');
+      const store = new PipelineStateStore(e.workspace);
+      if (store.load()?.implementation?.status !== 'configuring') throw new Error('Stage 5 was not requested, or it is already running. Ask for it again with "Implementar".');
+      // A command left out is cleared, so an old configuration does not bring back a command the user removed.
+      const commands = { test: '', lint: '', typecheck: '', build: '', ...config.commands };
+      const result = store.apply([{ op: 'set_implementation', ...config, commands, by, status: 'running' }]);
+      if (!result.ok) throw new Error(result.error);
+      const flow = getFlow(result.state.flow);
+      const prompt = implementationStartPrompt(result.state, store.tasks());
+      const resolved = await e.session.resolveSkill(`/${flow.implementation.skill}`, prompt);
+      if (resolved.status === 'unavailable') throw new Error(resolved.message);
+      this.launch(e, implementationTitle.started(config.scope), resolved.status === 'ready' ? resolved.prompt : prompt);
+      return { started: true };
+    },
+
+    'pipeline.implementation.decide': async ({ sessionId, gate: gateId, answer, by }): Promise<{ started: boolean }> => {
+      const e = this.entry(sessionId);
+      if (e.busy) throw new Error('This conversation is running. Pause it before deciding here.');
+      const store = new PipelineStateStore(e.workspace);
+      const state = store.load();
+      const gate = state?.implementation?.gates.find((g) => g.id === gateId);
+      if (!state || !gate) throw new Error(`There is no implementation gate "${gateId}".`);
+      if (gate.status !== 'open') throw new Error(`Gate "${gateId}" was already decided.`);
+      const option = gate.options.find((o) => o.id === answer);
+      const label = option?.label ?? answer;
+      const why = `Gate ${gate.gate} (${gate.id}), tarefa ${gate.task}: ${label} (${by})`;
+      const ops: Array<Record<string, unknown>> = [{ op: 'resolve_impl_gate', id: gateId, answer, by }];
+      if (option?.route === 'tasks') {
+        // Only stage 4 is redone (for this task's file); the tasks already implemented stay done.
+        ops.push({ op: 'set_stage', stage: 4, status: 'stale', reason: why });
+      } else if (option?.route === 'specs') {
+        // The spec goes back to review (gate 3) and stages 3 and 4 are redone. A task file's slug may carry an order prefix ("04-acesso-parceiros").
+        const known = [...state.specReviews.map((r) => r.spec), ...state.specs.map((x) => x.slug)];
+        const spec = gate.spec ? (known.find((x) => x === gate.spec) ?? known.find((x) => x === gate.spec!.replace(/^\d+-/, ''))) : undefined;
+        if (spec) ops.push({ op: 'set_spec_review', spec, status: 'draft', by });
+        ops.push({ op: 'mark_stale', after_stage: 2, reason: why });
+      }
+      const result = store.apply(ops);
+      if (!result.ok) throw new Error(result.error);
+      if (option?.route === 'stop') return { started: false };
+      if (option?.route === 'tasks' || option?.route === 'specs') {
+        const resumed = await e.session.resumePipelinePrompt();
+        const detail = option.detail ? `; ${option.detail}` : '';
+        const what =
+          option.route === 'tasks'
+            ? `Redo stage 4 only for the task file of the spec "${gate.spec ?? '?'}": run spec-to-tasks again for that spec, as decided (${label}${detail}). Keep the other task files as they are. Then record the cross-spec check again (set_check) and set stage 4 done.`
+            : `Revise the spec "${gate.spec ?? '?'}" in stage 3 as decided (${label}${detail}). It goes back to the user's review at gate 3 before stage 4 is redone; do not approve anything yourself.`;
+        const prompt = [
+          resumed.prompt ?? '',
+          `The user decided gate ${gate.gate} (${gate.id}) of stage 5 at task ${gate.task}: "${label}", by ${by}. What stopped it: ${gate.prompt}`,
+          `${what} Stage 5 stays as it is: once the backlog is complete again it continues from where it stopped, with the same configuration, and the tasks already done stay done.`,
+        ].join('\n\n');
+        this.launch(e, implementationTitle.routed(gate.gate, label), prompt);
+        return { started: true };
+      }
+      const decided = result.state.implementation!.gates.find((g) => g.id === gateId)!;
+      const flow = getFlow(result.state.flow);
+      const prompt = implementationDecisionPrompt(result.state, store.tasks(), decided);
+      const resolved = await e.session.resolveSkill(`/${flow.implementation.skill}`, prompt);
+      this.launch(e, implementationTitle.decided(gate.gate, label), resolved.status === 'ready' ? resolved.prompt : prompt);
+      return { started: true };
+    },
+
     'pipeline.resume': async ({ sessionId }): Promise<PipelineResumeResult> => {
       const e = this.entry(sessionId);
       if (e.busy) throw new Error('This conversation is already running. Stop it first, or wait for it to finish.');
@@ -821,6 +924,14 @@ export function countProjectSkills(workspace: string): number {
   }
 }
 
+/** How the user's own actions on stage 5 read in the conversation, as the message that starts the run. */
+const SCOPE_WORDS: Record<string, string> = { task: 'uma tarefa', slice: 'uma fatia', spec: 'uma spec', backlog: 'todo o backlog' };
+const implementationTitle = {
+  started: (scope: string) => `Iniciar a implementação (etapa 5): ${SCOPE_WORDS[scope] ?? scope}`,
+  decided: (gate: string, label: string) => `Gate ${gate}: ${label}`,
+  routed: (gate: string, label: string) => `Gate ${gate}: ${label}`,
+};
+
 /** What a pipeline conversation is called: "Pipeline: Portal do cliente". */
 function pipelineTitle(workspace: string): string {
   let name = path.basename(workspace);
@@ -837,7 +948,11 @@ export function pipelineBrief(workspace: string): PipelineBrief {
   const status = getPipelineStatus(workspace);
   const meta = readProjectMeta(workspace);
   if (!status.exists) return { exists: false, summary: status.summary, state: 'not_started', ...(meta ? { meta } : {}) };
-  const base = { exists: true, ...(status.project ? { project: status.project } : {}), ...(status.flow ? { flow: status.flow } : {}), ...(meta ? { meta } : {}), summary: status.summary };
+  const impl = status.implementation;
+  const implementation = impl
+    ? { implementation: { status: impl.status, waiting: impl.waiting, ...(impl.openGate ? { gate: impl.openGate.gate } : {}), done: impl.done.tasks, total: impl.scope.tasks } }
+    : {};
+  const base = { exists: true, ...(status.project ? { project: status.project } : {}), ...(status.flow ? { flow: status.flow } : {}), ...(meta ? { meta } : {}), ...implementation, summary: status.summary };
   const next = status.next;
   switch (next.kind) {
     case 'answer_questions':

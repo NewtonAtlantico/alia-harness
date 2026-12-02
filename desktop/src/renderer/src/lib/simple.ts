@@ -117,7 +117,8 @@ export interface SimpleStep {
 
 /** The four steps of the flow in the words of the simple view, and where the project is among them. */
 export function simpleSteps(view: PipelineView, running: boolean): SimpleStep[] {
-  const raw = stepperFor(view, running).filter((s) => s.id !== 'inputs');
+  // Stage 5 (optional) is not one of these steps: the plan screen has its own card for it.
+  const raw = stepperFor(view, running).filter((s) => s.id !== 'inputs' && s.id !== '5');
   const steps = raw.map((s) => {
     const stage = Number(s.id);
     const def = view.flow?.stages.find((x) => x.stage === stage);

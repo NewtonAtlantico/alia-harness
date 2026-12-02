@@ -2,10 +2,10 @@ import type { PipelineView } from '../../../shared/ipc';
 import { t } from '../i18n/pt-BR';
 import { canResume, runChip, stepperFor } from '../lib/pipelineRun';
 
-const MARK: Record<string, string> = { done: '✓', active: '●', waiting: '!', stale: '↻', blocked: '!', pending: '' };
+const MARK: Record<string, string> = { done: '✓', active: '●', waiting: '!', stale: '↻', blocked: '!', pending: '', optional: '' };
 
 /**
- * The top of a pipeline's conversation: the stepper (Entradas and the four stages, each with its status and gate progress),
+ * The top of a pipeline's conversation: the stepper (Entradas, the four stages, each with its status and gate progress, and the optional stage 5),
  * the status chip, "Pausar" while it works and "Retomar" when it stopped, and the way to STATE.md.
  */
 export function PipelineHeader({
@@ -31,7 +31,7 @@ export function PipelineHeader({
     <section className="pipeline-header" aria-label={t.run.header} data-testid="pipeline-header">
       <ol className="stepper" aria-label={t.run.stepperLabel}>
         {steps.map((s) => (
-          <li key={s.id} className={`step ${s.state}`} data-step={s.id} data-state={s.state} aria-current={s.state === 'active' || s.state === 'waiting' ? 'step' : undefined}>
+          <li key={s.id} className={`step ${s.state}`} title={s.detail ? `${s.label} · ${s.detail}` : s.label} data-step={s.id} data-state={s.state} aria-current={s.state === 'active' || s.state === 'waiting' ? 'step' : undefined}>
             <span className="step-mark" aria-hidden="true">
               {MARK[s.state]}
             </span>

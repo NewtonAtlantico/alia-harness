@@ -6,17 +6,17 @@ import type { GateId, GateQuestion, PipelineView, UserAnswer, UserQuestion } fro
 import { t } from '../i18n/pt-BR';
 import { OTHER, answerFor, buildAnswers, type Forms } from './interactions';
 
-export type StepState = 'done' | 'active' | 'waiting' | 'pending' | 'stale' | 'blocked';
+export type StepState = 'done' | 'active' | 'waiting' | 'pending' | 'stale' | 'blocked' | 'optional';
 
 export interface Step {
-  id: 'inputs' | '1' | '2' | '3' | '4';
+  id: 'inputs' | '1' | '2' | '3' | '4' | '5';
   label: string;
   state: StepState;
   /** A few words under the label: "3/5", "aprovar", "5 arquivos". */
   detail?: string;
 }
 
-/** The stepper: Entradas, then the four stages with the status and gate progress of each. */
+/** The stepper: Entradas, then the four stages with the status and gate progress of each, and stage 5 (optional). */
 export function stepperFor(view: PipelineView, running: boolean): Step[] {
   const label = (stage: number) => stageLabel(view, stage);
   const { status, state } = view;
@@ -52,7 +52,31 @@ export function stepperFor(view: PipelineView, running: boolean): Step[] {
     else step = running && next.kind === 'run_stage' && next.stage === s.stage ? 'active' : 'pending';
     steps.push({ id: String(s.stage) as Step['id'], label: label(s.stage), state: step, detail });
   }
+  if (status.stages.length > 0) steps.push(implementationStep(view, running));
   return steps;
+}
+
+/** Stage 5: optional until someone asks for it, then gate 4, the progress, the gate it stopped at, or done. */
+function implementationStep(view: PipelineView, running: boolean): Step {
+  const words = t.run.impl.step;
+  const label = view.flow?.implementation?.label ?? t.run.steps['5'];
+  const impl = view.status.implementation;
+  const complete = view.status.next.kind === 'complete';
+  if (!impl) return { id: '5', label, state: 'optional', detail: complete ? words.ready : words.onDemand };
+  const done = impl.done.tasks;
+  const total = impl.scope.tasks;
+  if (!complete) return { id: '5', label, state: 'pending', detail: words.waitsBacklog(done, total) };
+  if (impl.openGate) return { id: '5', label, state: 'waiting', detail: words.gate(done, total, impl.openGate.gate) };
+  switch (impl.status) {
+    case 'configuring':
+      return { id: '5', label, state: 'waiting', detail: words.configure };
+    case 'running':
+      return { id: '5', label, state: running ? 'active' : 'pending', detail: words.progress(done, total) };
+    case 'done':
+      return { id: '5', label, state: 'done', detail: words.done(done, total) };
+    default:
+      return { id: '5', label, state: 'optional', detail: words.stopped(done, total) };
+  }
 }
 
 /** A stage as the flow of the pipeline calls it ("Requisitos"); the catalog's name when the view carries no flow. */
@@ -72,8 +96,17 @@ export function runChip(view: PipelineView, running: boolean): RunChip | null {
       return { label: t.run.chip.damaged, tone: 'warn' };
     case 'inputs_changed':
       return { label: t.run.chip.inputsChanged, tone: 'warn' };
-    case 'complete':
+    case 'complete': {
+      const impl = view.status.implementation;
+      if (impl?.openGate) return running ? { label: t.run.chip.implementing, tone: 'running' } : { label: t.run.chip.decision, tone: 'waiting' };
+      if (impl?.status === 'configuring') return { label: t.run.chip.configure, tone: 'waiting' };
+      if (impl?.status === 'running') {
+        if (!running) return { label: t.run.chip.implPaused, tone: 'idle' };
+        return { label: impl.current ? t.run.chip.implementingTask(impl.current.task) : t.run.chip.implementing, tone: 'running' };
+      }
+      if (impl?.status === 'done') return { label: t.run.chip.implDone, tone: 'done' };
       return { label: t.run.chip.complete, tone: 'done' };
+    }
     case 'answer_questions':
       return running ? { label: t.run.chip.running(next.stage), tone: 'running' } : { label: t.run.chip.answers, tone: 'waiting' };
     case 'pass_gate':
@@ -90,7 +123,9 @@ export function runChip(view: PipelineView, running: boolean): RunChip | null {
 /** Whether "Retomar" makes sense: a pipeline that exists, is readable, is not finished and is not being worked on. */
 export function canResume(view: PipelineView, running: boolean): boolean {
   if (running || !view.status.exists) return false;
-  return !['complete', 'damaged', 'not_started'].includes(view.status.next.kind);
+  // A complete backlog has nothing to resume, unless stage 5 was running when it stopped (and no gate waits for the user).
+  if (view.status.next.kind === 'complete') return view.status.implementation?.status === 'running' && !view.status.implementation.openGate;
+  return !['damaged', 'not_started'].includes(view.status.next.kind);
 }
 
 export interface GateCardData {

@@ -15,6 +15,7 @@ import {
 import { TaskStats } from './taskStats.js';
 import { describeFlow } from './intake.js';
 import { getFlow } from './flows.js';
+import { IMPLEMENTATION_RECORDING, ImplementationSummary, configText, implementationSummary } from './implementation.js';
 
 /**
  * Where a pipeline stopped, and what comes next, read from `state.json` alone, so a session can be
@@ -59,6 +60,11 @@ export interface PipelineStatus {
   /** Whether STATE.md matches what `state.json` renders to. `differs` often means it was edited by hand. */
   markdown: 'ok' | 'missing' | 'differs' | 'n/a';
   tasks?: Pick<TaskStats, 'taskCount' | 'points' | 'problems'>;
+  /**
+   * Stage 5 (optional), once the user asked for it. It runs after the pipeline is complete and does not change `next`: the backlog
+   * is complete whether or not anyone implements it.
+   */
+  implementation?: ImplementationSummary;
   /** A ready-made prompt that tells the model where it is and what to do next. */
   resumePrompt: string;
 }
@@ -119,7 +125,14 @@ export function nextStep(state: PipelineState, staleInputs: StaleInput[]): Pipel
   return { kind: 'complete' };
 }
 
-function summarize(state: PipelineState, next: PipelineNext, tasks?: PipelineStatus['tasks']): string {
+function implementationLine(impl: ImplementationSummary): string {
+  const progress = `${impl.done.tasks} of ${plural(impl.scope.tasks, 'task')} done`;
+  if (impl.openGate) return `stage 5 waits for a decision at gate ${impl.openGate.gate} (task ${impl.openGate.task}), ${progress}`;
+  if (impl.status === 'configuring') return 'stage 5 waits for its configuration (gate 4)';
+  return `stage 5 ${impl.status === 'running' ? 'is running' : `is ${impl.status}`}, ${progress}`;
+}
+
+function summarize(state: PipelineState, next: PipelineNext, tasks?: PipelineStatus['tasks'], impl?: ImplementationSummary): string {
   switch (next.kind) {
     case 'not_started':
       return 'The pipeline has not started.';
@@ -138,11 +151,11 @@ function summarize(state: PipelineState, next: PipelineNext, tasks?: PipelineSta
       return `${verb}: stage ${next.stage} (${next.skill})${next.detail ? `: ${next.detail}` : ''}.`;
     }
     case 'complete':
-      return `Complete${tasks && tasks.taskCount > 0 ? `: ${plural(tasks.taskCount, 'task')}, ${plural(tasks.points, 'point')}` : ''}.`;
+      return `Complete${tasks && tasks.taskCount > 0 ? `: ${plural(tasks.taskCount, 'task')}, ${plural(tasks.points, 'point')}` : ''}${impl ? `; ${implementationLine(impl)}` : ''}.`;
   }
 }
 
-function instruction(next: PipelineNext): string {
+function instruction(next: PipelineNext, state?: PipelineState, impl?: ImplementationSummary): string {
   switch (next.kind) {
     case 'not_started':
       return 'There is no pipeline state yet. Start with Step 0 (intake): inventory the inputs and record them with `pipeline_state` (`add_input`).';
@@ -165,12 +178,26 @@ function instruction(next: PipelineNext): string {
       return `Stage ${next.stage} is done and gate ${next.gate} has no open questions. Ask the user to confirm moving on to stage ${next.nextStage}; on approval call \`pipeline_state\` \`set_gate\` (passed), then continue.`;
     case 'run_stage':
       return `${next.reason === 'running' ? 'Continue' : next.reason === 'stale' ? 'Redo' : next.reason === 'blocked' ? 'Unblock' : 'Run'} stage ${next.stage} with the \`${next.skill}\` skill${next.detail ? ` (${next.detail})` : ''}. Set its status with \`pipeline_state\` \`set_stage\`.`;
-    case 'complete':
-      return 'Every stage is done and every gate has passed. Give the final report (artifacts, ADRs, specs, tasks and points, assumptions with owners), and suggest `issue-writer` to publish the tasks.';
+    case 'complete': {
+      const skill = getFlow(state?.flow).implementation.skill;
+      const config = state?.implementation?.config;
+      if (impl?.openGate) {
+        return `Stages 1-4 are done. Stage 5 (implementation) stopped at gate ${impl.openGate.gate} (${impl.openGate.id}, task ${impl.openGate.task}) and waits for the user's decision in the app. Do not continue the implementation and do not decide the gate yourself.`;
+      }
+      if (impl?.status === 'configuring') return 'Stages 1-4 are done. The user asked to implement the backlog and is configuring stage 5 in the app (gate 4). Do not start it: wait for that configuration.';
+      if (impl?.status === 'running' && config) {
+        return [
+          `Stages 1-4 are done. Stage 5 (implementation, optional) is running: continue it with the \`${skill}\` skill from what state.json records (\`implementation\`) and docs/implementation/PROGRESS.md. Do not redo a task that is done. The user's configuration (gate 4):`,
+          configText(config),
+          IMPLEMENTATION_RECORDING,
+        ].join('\n');
+      }
+      return `Every stage is done and every gate has passed. Give the final report (artifacts, ADRs, specs, tasks and points, assumptions with owners${impl ? ', and for stage 5: tasks done or blocked, and criteria left without evidence' : ''}), and suggest \`issue-writer\` to publish the tasks, or stage 5 (\`${skill}\`, optional) to implement them, which the user starts and configures in the app.`;
+    }
   }
 }
 
-function buildResumePrompt(state: PipelineState | undefined, next: PipelineNext, summary: string): string {
+function buildResumePrompt(state: PipelineState | undefined, next: PipelineNext, summary: string, store?: PipelineStateStore): string {
   return [
     `Resume the requirements-to-tasks pipeline in this project, with the \`${getFlow(state?.flow).orchestrator}\` skill.`,
     state ? describeFlow(getFlow(state.flow)) : '',
@@ -178,7 +205,7 @@ function buildResumePrompt(state: PipelineState | undefined, next: PipelineNext,
       ? 'Its state is in docs/pipeline/state.json: read it with `pipeline_state` (action `get`). Do not redo stages that are done, and do not ask a question that is already answered.'
       : '',
     `Where it stopped: ${summary}`,
-    `What to do: ${instruction(next)}`,
+    `What to do: ${instruction(next, state, state && store ? implementationSummary(state, store.tasks()) : undefined)}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -206,7 +233,8 @@ export function getPipelineStatus(workspace: string): PipelineStatus {
   const next = nextStep(state, staleInputs);
   const taskStats = store.tasks();
   const tasks = { taskCount: taskStats.taskCount, points: taskStats.points, problems: taskStats.problems };
-  const summary = summarize(state, next, tasks);
+  const implementation = implementationSummary(state, taskStats);
+  const summary = summarize(state, next, tasks, implementation);
 
   let markdown: PipelineStatus['markdown'];
   try {
@@ -231,7 +259,8 @@ export function getPipelineStatus(workspace: string): PipelineStatus {
     staleInputs,
     markdown,
     tasks,
-    resumePrompt: buildResumePrompt(state, next, summary),
+    ...(implementation ? { implementation } : {}),
+    resumePrompt: buildResumePrompt(state, next, summary, store),
   };
 }
 
