@@ -259,9 +259,11 @@ try {
 
   console.log('\n=== Ctrl N ===');
   await convList(page, 'portal-cliente').getByRole('button', { name: /Frutas/ }).first().click();
-  await page.locator('.conversation').waitFor();
+  // `.conversation` also wraps the start screen, so it proves nothing: wait for the opened conversation's own timeline.
+  await page.locator('.timeline').waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: ['control'] }));
-  await page.locator('.home').waitFor({ timeout: 5000 });
+  await page.locator('.home').waitFor({ timeout: 8000 });
+  await page.locator('.timeline').waitFor({ state: 'detached', timeout: 8000 });
   check('Ctrl N leaves the open conversation for a new one (the start screen, no timeline)', (await page.locator('.timeline').count()) === 0 && (await page.locator('.home').count()) === 1);
 
   console.log('\n=== restarting ===');

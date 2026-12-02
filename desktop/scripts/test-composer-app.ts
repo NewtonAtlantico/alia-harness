@@ -150,7 +150,7 @@ try {
   await page.keyboard.type('resuma');
   await box().press('Enter');
   await waitAnswers(3);
-  check('the message shows what was typed, not the file\'s content', (await lastUser()).includes('@src/util.ts resuma') && !(await lastUser()).includes('UTIL_MARKER'));
+  check('the message shows what was typed, not the file\'s content', (await lastUser()).includes('@src/util.ts resuma') && !(await lastUser()).includes('UTIL_MARKER'), `last user turn: ${JSON.stringify(await lastUser())}`);
   check('...while the model received the file', JSON.stringify(server.requests.at(-1)).includes('UTIL_MARKER'));
 
   await box().fill('@sr');
@@ -261,6 +261,9 @@ try {
   console.log('\n=== Stop ===');
   await ok('settings.update', { permissionMode: 'auto' });
   await page.getByRole('button', { name: 'Nova conversa' }).first().click();
+  // The old conversation's box is still on screen until the new draft's session is open: wait for the start screen,
+  // or the text is typed into the old one and the run never starts.
+  await page.locator('.home').waitFor({ timeout: 15000 });
   await box().waitFor();
   await box().fill('inicie o servidor');
   await box().press('Enter');
