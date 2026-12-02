@@ -1,36 +1,46 @@
-# e2e-pipeline
+# e2e-pipeline-agent
 
-`SKILL.md` here defines the `requirements-to-tasks-pipeline` skill: a sequential, gated pipeline that
-turns business input into an estimated task backlog by calling other skills in a fixed order.
-(The folder is `e2e-pipeline`; the skill's name, used by `use_skill` and `/name`, comes from the
-`name:` field in its frontmatter.)
+Custom agents that orchestrate several hub skills end to end, instead of applying one skill at a
+time. Each agent lives in `agents/<agent-name>.md` (Claude Code subagent format: YAML frontmatter
++ system prompt).
+
+## Agents
+
+| Agent | What it does | Use when |
+|---|---|---|
+| [`requirements-to-tasks-pipeline`](agents/requirements-to-tasks-pipeline.md) | Sequential, gated pipeline: business docs / transcripts → requirements → architecture → specs → estimated tasks | Raw business input (BRD, SOW, deck, PDF, transcript) exists and a task backlog is needed |
+
+## Skills
+
+| Skill | What it does | Use when |
+|---|---|---|
+| [`tasks-to-implementation`](skills/tasks-to-implementation/SKILL.md) | Implements `docs/tasks/*.md` one task at a time: tests from acceptance criteria, minimal code, independent verification, review, evidence-backed closing, resumable `docs/implementation/PROGRESS.md` | A reviewed task backlog exists and the goal is verified, working code |
+
+### requirements-to-tasks-pipeline
 
 | Stage | Skill | Gate before next stage |
 |---|---|---|
 | 1. Requirements | `requirement-extraction-from-documents` (+ `requirement-extraction-from-threads` for transcripts, `ticket-to-brief` for thin asks) | All open questions answered |
 | 2. Architecture | `architecture-from-requirements` | No blocking open questions / ADR conflicts |
 | 3. Specs | `constitution-to-specs` (fed architecture + requirements) | Constraint/persona gaps resolved; specs reviewed |
-| 4. Tasks | `spec-to-tasks` (once per spec) | — hands off to `issue-writer` / `add-tasks-to-jira` |
+| 4. Tasks | `spec-to-tasks` (once per spec) | — hands off to `issue-writer` or stage 5 |
+| 5. Implementation (optional) | `tasks-to-implementation` (reads `docs/tasks/`) | Per-task gates: task not ready, spec conflict, task bigger than estimated, stuck, dependency drift |
 
 Artifacts go to the target project (`docs/requirements/`, `docs/architecture/`, `adr/`,
-`docs/specs/`, `docs/tasks/`) with a resumable `docs/pipeline/STATE.md`.
+`docs/specs/`, `docs/tasks/`) with a resumable `docs/pipeline/STATE.md`. Stage 5 adds
+`docs/implementation/PROGRESS.md` (status and evidence per task).
 
-## The stage skills live next to this folder
+`tasks-to-implementation` also works standalone on an existing `docs/tasks/` folder. It calls
+skills from other stages when relevant (`stack-version-guardrails`, `eng-testing-strategy`,
+`test-generation-with-independent-verification`, `code-review`, `eng-security-review`,
+`playwright-mcp-verification`, ...), so make the hub's `coding/` and `testing/` skills available
+alongside the pipeline's.
 
-Every skill the pipeline calls is a sibling folder under `skills/` (this folder used to carry its own
-copy in `e2e-pipeline/skills/`; that duplicate was removed, so there is one source of truth).
+**Install:** copy or symlink `agents/*.md` into the target project's `.claude/agents/` (or
+`~/.claude/agents/`), and make the hub's skills available (`.claude/skills/` or
+`~/.claude/skills/`). **Run:** ask Claude to use `requirements-to-tasks-pipeline` on your input
+files, or start a session with `claude --agent requirements-to-tasks-pipeline` — the latter lets
+the agent ask the gate questions interactively; as a background subagent it stops at each gate and
+returns the questions, then resumes from `STATE.md`.
 
-## Running it
-
-- **Alia harness:** `/requirements-to-tasks-pipeline <input files>` (or let the model load it with
-  `use_skill`). Because the harness has `run_subagent`, each stage runs in its own fresh agent (own
-  context, own 80-step budget) and the main conversation only orchestrates: it asks the gate
-  questions, records the answers and moves the stages. A stage that needs a human decision comes back
-  `blocked` with its questions; the answers start a new subagent that resumes from the files. Without
-  `run_subagent` the skill falls back to running the stages inline in one conversation. The step cap
-  of the main run is 100 by default: `--max-steps <n>` in the CLI, or `ALIA_MAX_STEPS`. See
-  [docs/backlog/001-subagents.md](../../docs/backlog/001-subagents.md).
-- **Claude Code:** make `skills/` available as `.claude/skills/` (or `~/.claude/skills/`) and ask
-  Claude to use `requirements-to-tasks-pipeline`.
-
-**Limits:** audio/video recordings must be transcribed first; the agent cannot read them.
+**Limits:** audio/video recordings must be transcribed first — the agent cannot read them.
