@@ -308,10 +308,11 @@ The desktop app ([`desktop/`](desktop)) has two views of the same projects, swit
   built and the files they already have (the app makes the project's folder under `Documents\alia`);
   the **Cliente** is the flow. The four steps are shown in plain words, and the person only does what is
   theirs: answers the questions one at a time (the files that disagree side by side; "Não sei" goes to
-  the technical owner, "Decidir depois" stays with them), confirms each feature ("Está certo" / "Algo está
-  errado"), and sends the finished plan to the technical team (published as issues, or drafts when there is
+  the technical owner, "Decidir depois" stays with them), reviews the features in a list with the feature in full beside it (the problem, when it is ready, what stays out,
+  how it is delivered), approving each or asking for a change with a note, and sends that review once every feature is
+  marked (or saves it to finish later), and sends the finished plan to the technical team (published as issues, or drafts when there is
   no connection to the team's system) or takes it away as a PDF or a link. The architecture is the
   technical owner's to decide, in the technical view. What the simple view keeps about a project (its
-  name, the request, the technical owner, whether the plan was handed over) is in `<project>/.alia/project.json`.
+  name, the request, the technical owner, whether the plan was handed over, a review saved for later) is in `<project>/.alia/project.json`.
 
 Run `npm --prefix desktop run test:simple-logic` and `npm --prefix desktop run test:simple-app`.

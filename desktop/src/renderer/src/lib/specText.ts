@@ -12,6 +12,8 @@ export interface SpecDetails {
   criteria: string[];
   /** "Fica para depois": what is out of scope. */
   later?: string;
+  /** "Como será entregue": the vertical slices, in order, as short lines. */
+  slices?: string[];
 }
 
 interface Section {
@@ -65,6 +67,7 @@ function firstParagraph(lines: string[]): string | undefined {
 
 const CRITERIA = /crit[eé]rios?\s+de\s+aceit|acceptance|aceite|vai estar pronto|defini[cç][aã]o de pronto|definition of done/i;
 const LATER = /fora\s+d[oe]\s+escopo|out of scope|n[aã]o\s+inclui|fica para depois|non-?goals|n[aã]o faz parte/i;
+const SLICES = /fatias?|slices?|vertical|como ser[áa] entregue|plano de entrega|entrega em partes/i;
 const ABOUT = /contexto|resumo|descri[cç][aã]o|problema?|hist[oó]ria|user story|objetivo|vis[aã]o geral|overview|background|summary/i;
 
 /** What the spec says about itself, for the card that asks the person whether it is right. */
@@ -83,9 +86,13 @@ export function parseSpec(markdown: string): SpecDetails {
     if (later) later = clip(later.endsWith('.') ? later : `${later}.`, 240);
   }
 
+  const sliceSection = find(SLICES);
+  // "Fatia 1 — Entrar e sair": the number is the position, which the screen shows by itself.
+  const slices = sliceSection ? items(sliceSection.lines).slice(0, 8).map((x) => clip(x.replace(/^(?:fatia|slice|parte)\s*\d+\s*[:.\-–—]\s*/i, ''), 140)) : [];
+
   const aboutSection = find(ABOUT);
   const about = (aboutSection && firstParagraph(aboutSection.lines)) ?? firstParagraph(parts[0].lines) ?? firstParagraph(parts.find((p) => !CRITERIA.test(p.heading) && !LATER.test(p.heading) && p.heading)?.lines ?? []);
-  return { ...(about ? { summary: clip(about, 320) } : {}), criteria, ...(later ? { later } : {}) };
+  return { ...(about ? { summary: clip(about, 320) } : {}), criteria, ...(later ? { later } : {}), ...(slices.length > 0 ? { slices } : {}) };
 }
 
 const SKIP_SECTION = /pergunta|question|lacuna|gap|em aberto|open|assun[cç][aã]o|assumption|risco|risk|premissa|fonte|source|gloss[aá]rio|hist[oó]rico/i;
