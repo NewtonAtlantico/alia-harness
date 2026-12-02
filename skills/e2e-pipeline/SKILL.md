@@ -26,7 +26,13 @@ state file.
  [4] spec-to-tasks   (once per spec)
         │
  task backlog (ready for `issue-writer`)
+        │   ▶ GATE 4 (opt-in): user asks to implement the backlog
+ [5] tasks-to-implementation   (optional; one task at a time, from docs/tasks/)
+        │
+ verified code + docs/implementation/PROGRESS.md
 ```
+
+Stage 5 runs only when the user asks for it; stages 1–4 are the default scope.
 
 Stages run strictly in order. Never start stage N+1 until stage N's artifact is on disk and its
 gate passed. Never skip a stage; if a stage is not applicable, record why in the state file.
@@ -48,6 +54,7 @@ docs/architecture/architecture.md       # stage 2 output
 adr/                                    # ADRs written by architecture-from-requirements
 docs/specs/INDEX.md, constraints.md, <story-slug>-spec.md   # stage 3 output (skill's own layout)
 docs/tasks/<story-slug>-tasks.md        # stage 4 output, one file per spec
+docs/implementation/PROGRESS.md         # stage 5 output (optional): per-task status and evidence
 ```
 
 If the project already uses different locations, follow them and record the paths in `STATE.md`.
@@ -85,9 +92,10 @@ available, skip this section and follow "Calling a skill" and the stages below i
 
 **Who owns what.** The subagent does the stage's work: it writes the artifact and records the *content*
 in `pipeline_state` (`add_question` for every open question, `set_architecture`, `add_adr`,
-`set_adr_alignment`, `set_spec`, `set_check`). **You** own the flow: `set_stage`, `set_gate`,
-`answer_question`, `defer_question`, `set_spec_review` and every conversation with the user. A subagent
-cannot ask the user, and must not move a stage or a gate.
+`set_adr_alignment`, `set_spec`, `set_check`, and in stage 5 `set_impl_task`, `raise_impl_gate`,
+`add_impl_note`). **You** own the flow: `set_stage`, `set_gate`, `answer_question`, `defer_question`,
+`set_spec_review`, `set_implementation` and every conversation with the user. A subagent cannot ask the
+user, and must not move a stage or a gate.
 
 **For each stage:**
 
@@ -118,6 +126,12 @@ cannot ask the user, and must not move a stage or a gate.
 
 **Stage 4** runs one subagent per spec, in the backlog's dependency order, one after the other. The
 cross-spec check (see Stage 4) is its own subagent: it records the result with `set_check`.
+
+**Stage 5** (only when the user asked for it) runs one subagent per task, in the order the skill picks
+them: `skill` `tasks-to-implementation`, `inputs` the task file, its spec, `docs/specs/constraints.md`
+and `docs/implementation/PROGRESS.md`, `max_steps` `80`, and in `task` the task id and the user's
+configuration (scope, commits, branching, commands). When it reports a gate, end your turn: the user
+decides it in the app.
 
 ## Calling a skill
 
@@ -207,11 +221,42 @@ With `pipeline_state`: record the check that needs reading (every acceptance cri
 without a task). The app computes the others (points, cycles, dependencies against the stories) from
 `docs/tasks` itself; do not record those.
 
+## Stage 5 — Implementation (optional)
+
+Run only when the user asks to implement the backlog. Preconditions: stage 4 `done` and not
+`stale`, cross-spec check passed. Run `tasks-to-implementation` with `docs/tasks/` as input and
+let it own the per-task loop (tests from acceptance criteria, implementation, independent
+verification, review, evidence-backed closing). Pass along the scope, commit and branching choices
+it asks for at intake; do not commit on the user's behalf unless they opted in.
+
+With `pipeline_state`, the user starts and configures stage 5 in the app (gate 4: scope, commits,
+branching and the project's commands), and the message that starts it carries that configuration:
+**never request, configure or start stage 5 yourself, and do not ask those questions again.** While it
+runs, record the work as it happens so the app can show it:
+
+- `set_impl_task` whenever a task moves: `task` (its id as in the task file), `spec`, `title`,
+  `status` (`in_progress` | `done` | `blocked` with a `reason`), `step` (`pick` | `plan` | `tests` |
+  `implement` | `verify` | `review` | `close`), and as they become known `plan`, `checks`, `evidence`
+  (one `{ criterion, proof }` per acceptance criterion), `reviews`, `flags` and `commit` (only when the
+  user opted in). The tool refuses a `done` task without evidence or with a failing check.
+- `raise_impl_gate` when one of the skill's gates stops you (`gate` A–E, `task`, `spec`, `prompt`,
+  `detail`, and at least two `options`, each with a `route`: `tasks`, `specs`, `stop` or `continue`).
+  Then end your turn: the user decides in the app, and the app routes the decision.
+- `add_impl_note` at the end of a slice and of a spec; `set_implementation` (`status: "done"`) when the
+  scope is finished.
+
+**GATE 4/5.** The skill's own gates (task not ready, spec conflict, task bigger than estimated,
+stuck, dependency drift) are handed to the user as before. If a gate traces upstream (a task that
+needs re-slicing, a spec gap), route it back to stage 4 or 3, mark the affected artifacts `stale`
+in `STATE.md`, and re-run only those stages. Do not edit specs or tasks to unblock code.
+
 ## Final report
 
 End with a short summary (not the documents themselves): artifacts produced with paths, ADRs
 created, number of specs/tasks and total story points, assumptions carried forward with owners,
-anything blocked, and the suggested next step (`issue-writer` to publish tasks).
+anything blocked, and the suggested next step (`issue-writer` to publish tasks, or
+`tasks-to-implementation` to build them from disk). If stage 5 ran, also report tasks done /
+blocked and criteria left without evidence.
 
 ## Rules
 
@@ -232,7 +277,8 @@ anything blocked, and the suggested next step (`issue-writer` to publish tasks).
 
 **When the `pipeline_state` tool is available, use it for every state change** (`set_stage`, `add_question`,
 `answer_question`, `defer_question`, `set_gate`, `set_spec_review`, `add_adr`, `add_assumption`, `mark_stale`,
-`set_architecture`, `set_adr_alignment`, `set_spec`, `set_check`):
+`set_architecture`, `set_adr_alignment`, `set_spec`, `set_check`, and in stage 5 `set_impl_task`,
+`raise_impl_gate`, `add_impl_note`, `set_implementation`):
 it writes `docs/pipeline/state.json` and regenerates STATE.md for you, and it refuses a stage that starts
 before the previous one is done and its gate has passed. **Otherwise, write STATE.md by hand** following the
 template below.
@@ -251,6 +297,7 @@ template below.
 | 2 | architecture-from-requirements | | docs/architecture/architecture.md | G2: |
 | 3 | constitution-to-specs | | docs/specs/INDEX.md | G3: |
 | 4 | spec-to-tasks | | docs/tasks/ | — |
+| 5 (optional) | tasks-to-implementation | | docs/implementation/PROGRESS.md | per-task gates A–E |
 
 ## Decisions & answered questions
 | Question | Answer | By | Date |

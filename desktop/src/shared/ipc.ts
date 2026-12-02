@@ -46,6 +46,18 @@ import type {
   Blocker,
   IssuePublishingStatus,
   PipelineFlow,
+  ImplementationState,
+  ImplementationConfig,
+  ImplementationGate,
+  ImplementationTask,
+  ImplementationSummary,
+  ImplementationPreflight,
+  PreflightCheck,
+  BacklogTask,
+  BacklogSlice,
+  ImplGateKind,
+  ImplStep,
+  ImplStatus,
   McpPreset,
   McpAuthKind,
   McpEnvVar,
@@ -62,6 +74,7 @@ import type {
 export type { PermissionMode };
 export type { McpPreset, McpAuthKind, McpEnvVar, McpCapabilities, McpFailure, McpTestResult, McpProject, McpProjectList, JiraTarget };
 export type { PipelineFlow };
+export type { ImplementationState, ImplementationConfig, ImplementationGate, ImplementationTask, ImplementationSummary, ImplementationPreflight, PreflightCheck, BacklogTask, BacklogSlice, ImplGateKind, ImplStep, ImplStatus };
 export type { ToolAnnotation, DirectoryEntry, IntakeItem, IntakeProblem, PipelineStatus, PipelineState, GateId, GateProgress, GateQuestion, PipelineStage, Assumption, PipelineInput, SpecReview, SpecSummary, ArchitectureSummary, AdrAlignment, AdrRef, PipelineReport, CheckResult, Blocker, IssuePublishingStatus };
 export type { AgentEvent, AliaModelConfig, ChatMessage, CommandInfo, CompactResult, ContextUsage, PermissionDecision, PermissionRule, RevertResult, SearchHit, SessionInfo, SwitchModelResult, UserAnswer, UserQuestion, WorkspaceEntry };
 
@@ -152,6 +165,8 @@ export interface PipelineBrief {
   stage?: number;
   answered?: number;
   total?: number;
+  /** Stage 5 (optional), once someone asked for it: what waits for the user there, and how far it is. */
+  implementation?: { status: ImplStatus; waiting: 'configure' | 'gate' | null; gate?: ImplGateKind; done: number; total: number };
 }
 
 /** A file the pipeline starts with. A recording comes with the transcript that stands for it. */
@@ -176,7 +191,12 @@ export interface PipelineView {
   markdownExists: boolean;
   /** The backlog by spec, the checks across specs, the totals and what still blocks. Absent when there is no readable state. */
   report?: PipelineReport;
+  /** Every task in the order stage 5 implements them, and the slices they form. Absent when there is no readable state. */
+  backlog?: { tasks: BacklogTask[]; slices: BacklogSlice[] };
 }
+
+/** What the user chooses at gate 4 before stage 5 starts. */
+export type ImplementationConfigInput = Pick<ImplementationConfig, 'scope' | 'target' | 'commits' | 'branching' | 'commands'>;
 
 /** Whether "Publicar issues" ran. In drafts mode it asks first: `status.warning` says why, how to fix it and where the drafts go. */
 export type IssuesPublishResult = { started: true; mode: 'publish' | 'drafts'; via?: string; skill: string } | { started: false; reason: 'needs_confirmation'; status: IssuePublishingStatus };
@@ -451,6 +471,19 @@ export interface RendererRequests {
   'jira.getTarget': { request: { projectPath: string }; result: JiraTarget | null };
   /** Chooses (or with null clears) where this project's tasks go in Jira. */
   'jira.setTarget': { request: { projectPath: string; target: JiraTarget | null }; result: JiraTarget | null };
+  /** Gate 4: the preconditions of stage 5 (stage 4, the cross-spec check, a clean working tree, the task order) and the commands found in the project. Reads only. */
+  'pipeline.implementation.preflight': { request: { projectPath: string }; result: ImplementationPreflight };
+  /** "Implementar": asks for stage 5 in the user's name. Gate 4 (its configuration) then waits for them. Only once the backlog is complete; not while the conversation runs. */
+  'pipeline.implementation.request': { request: { sessionId: string; by: string }; result: { status: PipelineStatus } };
+  /** "Cancelar" at gate 4: forgets the request (or, with work already done, leaves stage 5 stopped). */
+  'pipeline.implementation.cancel': { request: { sessionId: string }; result: { status: PipelineStatus } };
+  /** "Iniciar implementação": checks the preconditions again, records the configuration in the user's name, and starts the skill in this conversation. */
+  'pipeline.implementation.start': { request: { sessionId: string; config: ImplementationConfigInput; by: string }; result: { started: true } };
+  /**
+   * The user's decision at one of the skill's gates (A-E). The app routes it: back to stage 4 (the task file is redone) or stage 3 (the spec is
+   * reviewed again), a stop, or on with the implementation. `started` says whether a run started.
+   */
+  'pipeline.implementation.decide': { request: { sessionId: string; gate: string; answer: string; by: string }; result: { started: boolean } };
   /** Resumes the pipeline from where `state.json` says it stopped. */
   'pipeline.resume': { request: { sessionId: string }; result: PipelineResumeResult };
   /** What the simple view keeps about a project (null when there is nothing yet). */

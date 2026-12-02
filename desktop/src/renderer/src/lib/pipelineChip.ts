@@ -21,8 +21,15 @@ export function chipFor(brief: PipelineBrief): Chip | null {
       return { label: t.chip.stage(brief.stage ?? 1), tone: 'running' };
     case 'inputs_changed':
       return { label: t.chip.inputsChanged, tone: 'warn' };
-    case 'complete':
+    case 'complete': {
+      // Stage 5 (optional), once someone asked for it: what waits for the user there comes first.
+      const impl = brief.implementation;
+      if (impl?.waiting === 'configure') return { label: t.chip.implConfigure, tone: 'waiting' };
+      if (impl?.waiting === 'gate') return { label: t.chip.implGate(impl.gate ?? ''), tone: 'waiting' };
+      if (impl?.status === 'running') return { label: t.chip.implRunning(impl.done, impl.total), tone: 'running' };
+      if (impl?.status === 'done') return { label: t.chip.implDone, tone: 'done' };
       return { label: t.chip.complete, tone: 'done' };
+    }
     case 'damaged':
       return { label: t.chip.damaged, tone: 'warn' };
     default:

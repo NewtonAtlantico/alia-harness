@@ -22,7 +22,9 @@ export function SimplePlan({
   title,
   handedOff,
   running,
+  me,
   onStarted,
+  onChanged,
   onTechnical,
 }: {
   view: PipelineView;
@@ -31,7 +33,10 @@ export function SimplePlan({
   title: string;
   handedOff?: ProjectMeta['handedOff'];
   running: boolean;
+  /** The person using the simple view: who asks for the build. */
+  me: string;
   onStarted: () => void;
+  onChanged: () => Promise<void> | void;
   onTechnical: () => void;
 }) {
   const [asking, setAsking] = useState<IssuePublishingStatus>();
@@ -76,6 +81,32 @@ export function SimplePlan({
   };
 
   const sent = !!handedOff && !running;
+  const build = view.status.implementation;
+  /** "Pedir ao responsável técnico": stage 5 is asked for in the person's name; the technical owner configures and starts it. */
+  const askBuild = async () => {
+    setWorking(true);
+    setError(undefined);
+    try {
+      await window.alia.request('pipeline.implementation.request', { sessionId, by: me.trim() || 'Usuário' });
+      await onChanged();
+    } catch (err) {
+      setError(t.simple.plan.failed(errorText(err)));
+    } finally {
+      setWorking(false);
+    }
+  };
+  const buildLine = !build
+    ? undefined
+    : build.waiting === 'configure'
+      ? t.simple.plan.buildAsked
+      : build.waiting === 'gate'
+        ? t.simple.plan.buildWaiting(build.done.tasks, build.scope.tasks)
+        : build.status === 'running'
+          ? t.simple.plan.buildRunning(build.done.tasks, build.scope.tasks)
+          : build.status === 'done'
+            ? t.simple.plan.buildDone(build.done.tasks, build.scope.tasks)
+            : t.simple.plan.buildStopped(build.done.tasks, build.scope.tasks);
+  const canAskBuild = ready && (!build || build.status === 'stopped' || build.status === 'done');
 
   return (
     <section className="simple-plan" aria-labelledby="plan-title" aria-busy={working} data-testid="simple-plan-screen">
@@ -117,6 +148,30 @@ export function SimplePlan({
             </button>
           </JiraPublish>
         </div>
+      </div>
+
+      <div className="card build-card" data-testid="simple-build">
+        <div className="grow">
+          <h3>
+            {t.simple.plan.buildTitle} <span className="chip small">{t.simple.plan.buildTag}</span>
+          </h3>
+          <p className="hint">{t.simple.plan.buildText}</p>
+          {buildLine && (
+            <p className="build-status" role="status" data-testid="simple-build-status">
+              {buildLine}
+            </p>
+          )}
+          {build && build.scope.tasks > 0 && build.status !== 'configuring' && (
+            <span className="bar" aria-hidden="true">
+              <span style={{ width: `${Math.round((build.done.tasks / build.scope.tasks) * 100)}%` }} />
+            </span>
+          )}
+        </div>
+        {canAskBuild && (
+          <button type="button" className="btn" disabled={working || running} onClick={() => void askBuild()} data-testid="simple-build-ask">
+            {working ? t.simple.plan.buildAsking : build ? t.simple.plan.buildAgain : t.simple.plan.buildAsk}
+          </button>
+        )}
       </div>
 
       <div className="card">

@@ -24,6 +24,11 @@ export interface TaskSummary {
   unresolvedDependsOn: string[];
   /** The entries of `dependsOn` that were found, and in which file (a task of another story, when the file differs from its own). */
   resolvedDependsOn: Array<{ ref: string; file: string; slug: string; id?: string; title: string }>;
+  /**
+   * The task's checkbox items (its acceptance criteria) and how many are ticked. `tasks-to-implementation` ticks a criterion
+   * only once it has evidence, so a done task with an unticked box has a criterion without evidence.
+   */
+  criteria: { total: number; checked: number };
 }
 
 export interface TaskFileSummary {
@@ -51,6 +56,7 @@ export interface TaskStats {
 const ID_PREFIX = /^(?:(?:Task|Tarefa)\s+)?(T?\d+(?:\.\d+)*[a-z]?)\s*(?:[:.\-–—)]\s*|\s+)(.+)$/i;
 const FIELD = /^\*\*\s*(Slice|Story points|Points|Pontos|Depends on|Depende de)\s*(?::\s*\*\*|\*\*\s*:)\s*(.*)$/i;
 const NO_DEPENDENCY = /^(none|nenhuma?|n\/a|-+|—|–|)$/i;
+const CHECKBOX = /^\s*[-*+]\s+\[([ xX])\]\s+\S/;
 
 /** Splits "### 1.2 Title" into its id and title. */
 function splitHeading(text: string): { id?: string; title: string } {
@@ -82,7 +88,7 @@ export function parseTaskFile(text: string): { title?: string; tasks: Array<Task
     const h3 = /^###\s+(.+?)\s*$/.exec(line);
     if (h3) {
       const { id, title: t } = splitHeading(h3[1]);
-      current = { id, title: t, dependsOn: [], unresolvedDependsOn: [], resolvedDependsOn: [] };
+      current = { id, title: t, dependsOn: [], unresolvedDependsOn: [], resolvedDependsOn: [], criteria: { total: 0, checked: 0 } };
       tasks.push(current);
       continue;
     }
@@ -93,6 +99,12 @@ export function parseTaskFile(text: string): { title?: string; tasks: Array<Task
     }
     if (!current) continue;
 
+    const box = CHECKBOX.exec(line);
+    if (box) {
+      current.criteria.total++;
+      if (box[1] !== ' ') current.criteria.checked++;
+      continue;
+    }
     const f = FIELD.exec(line.trim());
     if (!f) continue;
     const key = f[1].toLowerCase();

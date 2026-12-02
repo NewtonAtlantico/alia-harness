@@ -134,7 +134,7 @@ export function SimpleProject({
       case 'features':
         return <SimpleSpecReview key={sessionId} view={view} sessionId={sessionId} project={project} by={me.trim() || 'Usuário'} onChanged={reload} onResume={resume} onStarted={onStarted} onTechnical={onTechnical} onOpenFile={openFile} />;
       case 'plan':
-        return <SimplePlan view={view} sessionId={sessionId} project={project} title={title} handedOff={meta?.handedOff} running={busy} onStarted={onStarted} onTechnical={onTechnical} />;
+        return <SimplePlan view={view} sessionId={sessionId} project={project} title={title} handedOff={meta?.handedOff} running={busy} me={me} onStarted={onStarted} onChanged={reload} onTechnical={onTechnical} />;
       default:
         return <SimpleStatus screen={screen} step={stepTitle} owner={owner} names={names} busy={launching} error={error} onPause={pause} onResume={() => void resume()} onGo={() => void approveAndGo()} onTechnical={onTechnical} />;
     }

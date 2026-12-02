@@ -46,7 +46,12 @@ export function createPipelineStateTool(): ToolDefinition<PipelineStateArgs> {
       'set_adr_alignment (adr, alignment aligned|misaligned, note: required when misaligned); ' +
       'set_spec (slug, title, persona, depends_on [spec slugs], constraints, path). A spec recorded with set_spec must be reviewed (set_spec_review) before gate G3 can pass. ' +
       'After stage 4, record the cross-spec check that needs reading with set_check (key "coverage", status pass|fail, detail: required when it fails, naming the criteria without a task). ' +
-      'The app computes the others (story points, cycles, dependencies against the stories) from docs/tasks itself.',
+      'The app computes the others (story points, cycles, dependencies against the stories) from docs/tasks itself. ' +
+      'Stage 5 (optional implementation with tasks-to-implementation) is started and configured by the user in the app (gate 4: scope, commits, branching, commands); ' +
+      'never request or configure it yourself. While it runs: set_impl_task (task, spec, title, status in_progress|done|blocked, step pick|plan|tests|implement|verify|review|close, ' +
+      'plan [lines], checks [{key, status pass|fail|skipped, detail}], evidence [{criterion, proof}], reviews [{skill, result}], flags, commit only if the user opted in, reason when blocked; ' +
+      'a task is done only with evidence and no failing check); raise_impl_gate (id, gate A-E, task, spec, prompt, detail, options [{id, label, detail, recommended, route tasks|specs|stop|continue}]) ' +
+      'when a gate of the skill stops you, then stop and let the user decide in the app; add_impl_note (text) at the end of a slice or spec; set_implementation (status done) when the scope is finished.',
     parameters: {
       type: 'object',
       properties: {
@@ -68,7 +73,7 @@ export function createPipelineStateTool(): ToolDefinition<PipelineStateArgs> {
               status: { type: 'string' },
               artifact: { type: 'string' },
               reason: { type: 'string' },
-              gate: { type: 'string', description: 'G1, G2 or G3.' },
+              gate: { type: 'string', description: 'G1, G2 or G3 (for raise_impl_gate: A, B, C, D or E).' },
               id: { type: 'string' },
               prompt: { type: 'string' },
               kind: { type: 'string', enum: ['choice', 'text', 'confirm'] },
@@ -99,7 +104,15 @@ export function createPipelineStateTool(): ToolDefinition<PipelineStateArgs> {
               depends_on: { type: 'array', items: { type: 'string' }, description: 'set_spec: slugs of the specs this one depends on.' },
               constraints: { type: 'array', items: { type: 'string' } },
               key: { type: 'string', description: 'set_check: the check, for example coverage (every acceptance criterion has a task).' },
-              detail: { type: 'string', description: 'set_check: what is wrong (required for fail).' },
+              detail: { type: 'string', description: 'set_check: what is wrong (required for fail). raise_impl_gate: what was and was not done.' },
+              task: { type: 'string', description: 'set_impl_task / raise_impl_gate: the task id as in its task file (for example 4.1).' },
+              step: { type: 'string', enum: ['pick', 'plan', 'tests', 'implement', 'verify', 'review', 'close'] },
+              plan: { type: 'array', items: { type: 'string' }, description: 'set_impl_task: the 3-7 line plan (file -> criterion).' },
+              checks: { type: 'array', items: { type: 'object' }, description: 'set_impl_task: [{ key: task_tests|suite|lint|typecheck|build|independent, status: pass|fail|skipped, detail }].' },
+              evidence: { type: 'array', items: { type: 'object' }, description: 'set_impl_task: [{ criterion, proof }], one per acceptance criterion.' },
+              reviews: { type: 'array', items: { type: 'object' }, description: 'set_impl_task: [{ skill, result }].' },
+              flags: { type: 'array', items: { type: 'string' } },
+              commit: { type: 'string', description: 'set_impl_task: the commit, only when the user opted in to commits.' },
             },
             required: ['op'],
           },
@@ -137,6 +150,7 @@ export function createPipelineStateTool(): ToolDefinition<PipelineStateArgs> {
             adrAlignment: state.adrAlignment,
             specs: state.specs,
             notes: state.notes,
+            ...(state.implementation ? { implementation: state.implementation } : {}),
             tasks: { taskCount: tasks.taskCount, points: tasks.points, files: tasks.files.map((f) => ({ file: f.file, taskCount: f.taskCount, points: f.points })), problems: tasks.problems },
           },
           null,

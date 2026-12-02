@@ -28,7 +28,12 @@ const apply = (ops: unknown[]) => {
   if (!r.ok) throw new Error(r.error);
 };
 const view = (): PipelineView => ({ status: getPipelineStatus(tmp), state: store.load(), artifacts: [], markdownExists: true });
-const steps = (running = false) => stepperFor(view(), running).map((s) => `${s.id}:${s.state}${s.detail ? `(${s.detail})` : ''}`).join(' ');
+// Stage 5 has checks of its own (below): these follow stages 1-4.
+const steps = (running = false) =>
+  stepperFor(view(), running)
+    .filter((s) => s.id !== '5')
+    .map((s) => `${s.id}:${s.state}${s.detail ? `(${s.detail})` : ''}`)
+    .join(' ');
 const q = (id: string, extra: object = {}) => ({ op: 'add_question', gate: 'G1', id, prompt: `Pergunta ${id}?`, ...extra });
 
 console.log('\n=== the stepper and the chip, from the start to the end ===');

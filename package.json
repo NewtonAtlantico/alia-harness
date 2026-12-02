@@ -35,6 +35,7 @@
     "test:intake": "tsx scripts/smoke-intake.ts",
     "test:flows": "tsx scripts/smoke-flows.ts",
     "test:report": "tsx scripts/smoke-report.ts",
+    "test:implementation": "tsx scripts/smoke-implementation.ts",
     "test:streaming": "tsx scripts/smoke-streaming.ts",
     "test:issues": "tsx scripts/smoke-issues.ts",
     "test:mcp": "tsx scripts/smoke-mcp.ts",

@@ -16,6 +16,8 @@ export * from './pipeline/taskStats.js';
 export * from './pipeline/pipelineStatus.js';
 export * from './pipeline/intake.js';
 export * from './pipeline/report.js';
+export * from './pipeline/implementation.js';
+export * from './pipeline/implementationPreflight.js';
 export * from './issues/issuePublishing.js';
 export * from './mcp/types.js';
 export * from './mcp/mcpConnection.js';
