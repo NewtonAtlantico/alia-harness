@@ -42,7 +42,7 @@ fs.mkdirSync(outside);
 const brd = path.join(outside, 'Requisitos do portal.pdf');
 fs.writeFileSync(brd, makePdf([['Requisitos do portal']]));
 fs.writeFileSync(path.join(project, 'docs', 'requirements', 'requirements.md'), '# Requisitos\n\n## Resumo\n- REQ-1: Clientes acompanham seus pedidos pelo portal\n- REQ-2: Clientes abrem chamados sem precisar mandar e-mail\n- REQ-3: Parceiros externos entram em uma segunda fase\n\n## Perguntas em aberto\n- Qual SSO?\n');
-fs.writeFileSync(path.join(project, 'docs', 'specs', 'abrir-chamado-spec.md'), '# Clientes abrem chamados pelo portal\n\n## Contexto\nHoje o cliente só consegue abrir um chamado por e-mail, sem confirmação nem acompanhamento.\n\n## Critérios de aceite\n- [ ] O cliente, já logado, abre um chamado com assunto e descrição\n- [ ] Clicar duas vezes em enviar não cria dois chamados\n\n## Fora do escopo\n- Anexar arquivos\n- Conversar com o atendente\n');
+fs.writeFileSync(path.join(project, 'docs', 'specs', 'abrir-chamado-spec.md'), '# Clientes abrem chamados pelo portal\n\n## Contexto\nHoje o cliente só consegue abrir um chamado por e-mail, sem confirmação nem acompanhamento.\n\n## Critérios de aceite\n- [ ] O cliente, já logado, abre um chamado com assunto e descrição\n- [ ] Clicar duas vezes em enviar não cria dois chamados\n\n## Fora do escopo\n- Anexar arquivos\n- Conversar com o atendente\n\n## Fatias verticais\n1. Fatia 1 — Abrir o chamado\n2. Fatia 2 — Confirmação por e-mail\n');
 fs.writeFileSync(path.join(project, 'docs', 'specs', 'login-spec.md'), '# Login corporativo\n\n## Contexto\nClientes entram com a conta da empresa.\n\n## Critérios de aceite\n- Entrar com a conta da empresa\n');
 const store = () => new PipelineStateStore(project);
 const stateOf = () => store().load()!;
@@ -63,9 +63,10 @@ const seed = (ops: object[]) => {
 const server = await startFakeServer(
   [
     /* 1 (after the last answer of gate 1) */ { content: 'Segui para a arquitetura.' },
-    /* 2 (after "Pedir ajuste") */ { content: 'Vou refazer a funcionalidade com o seu comentário.' },
-    /* 3 ("Enviar ao time técnico": drafts) */ { content: 'Rascunhos gerados em docs/issues/.' },
-    /* 4 (the new project) */ { content: 'Comecei a ler os arquivos.' },
+    /* 2 (after the review is sent with a change asked) */ { content: 'Vou refazer a funcionalidade com o seu comentário.' },
+    /* 3 (after sending the review with everything approved) */ { content: 'Vou planejar as entregas.' },
+    /* 4 ("Enviar ao time técnico": drafts) */ { content: 'Rascunhos gerados em docs/issues/.' },
+    /* 5 (the new project) */ { content: 'Comecei a ler os arquivos.' },
   ],
   { apiKey: KEY }
 );
@@ -180,30 +181,97 @@ try {
     { op: 'add_decision', question: 'Dados de cliente', answer: 'Os dados dos clientes continuam no CRM', stage: 2, by: 'Ana' },
     { op: 'set_stage', stage: 3, status: 'running' },
     { op: 'set_spec', slug: 'login', title: 'Clientes entram no portal com o login corporativo', persona: 'Clientes', depends_on: [], path: 'docs/specs/login-spec.md' },
-    { op: 'set_spec', slug: 'abrir-chamado', title: 'Clientes abrem chamados pelo portal', persona: 'Clientes', depends_on: ['login'], path: 'docs/specs/abrir-chamado-spec.md' },
+    { op: 'set_spec', slug: 'abrir-chamado', title: 'Clientes abrem chamados pelo portal', persona: 'Clientes', depends_on: ['login'], constraints: ['Todo acesso usa o login corporativo'], path: 'docs/specs/abrir-chamado-spec.md' },
     { op: 'set_stage', stage: 3, status: 'done' },
   ]);
   await focusEvent();
   await page.getByTestId('simple-features').waitFor({ timeout: 15000 });
   await page.getByTestId('simple-right').waitFor();
   await shot('simple-3-funcionalidades.png');
+  const askedBefore = server.requests.length;
   const features = page.getByTestId('simple-features');
+  const detail = page.getByTestId('review-detail');
+  const summary = page.getByTestId('review-summary');
+  const sendButton = page.getByTestId('send-review');
+  const metaOf = () => JSON.parse(fs.readFileSync(path.join(project, '.alia', 'project.json'), 'utf8'));
   check('what the technical owner decided is reported, with a way to see the details', (await page.getByTestId('simple-solution-done').innerText()).includes('Desenhar a solução: concluída.') && (await page.getByTestId('simple-solution-done').innerText()).includes('Os dados dos clientes continuam no CRM'));
-  check('the specs are features to confirm, "0 de 2 confirmadas"', (await features.innerText()).includes('Dividimos o projeto em 2 funcionalidades') && (await features.innerText()).includes('0 de 2 confirmadas'));
-  check('the first one is open, with what it is, what must be true, and what is left for later (read from the spec)', (await features.locator('[data-feature="login"]').getAttribute('data-status')) !== 'reviewed' && (await features.innerText()).includes('Clientes entram com a conta da empresa.') && (await features.innerText()).includes('Vai estar pronto quando:'));
-  await features.getByTestId('simple-right').click();
-  await page.waitForFunction(() => document.querySelector('[data-testid=simple-features]')?.textContent?.includes('1 de 2 confirmadas'));
-  check('"Está certo" confirms it in the person’s name', stateOf().specReviews.find((r) => r.spec === 'login')?.status === 'reviewed' && stateOf().specReviews.find((r) => r.spec === 'login')?.by === 'Newton');
-  const second = features.locator('[data-feature="abrir-chamado"]');
-  check('the next is open: for whom, what it depends on, the criteria and what stays for later', (await second.innerText()).includes('Para: Clientes') && (await second.innerText()).includes('Vem depois da funcionalidade 1') && (await second.innerText()).includes('Clicar duas vezes em enviar não cria dois chamados') && (await second.innerText()).includes('Fica para depois') && (await second.innerText()).includes('Anexar arquivos, Conversar com o atendente.'));
+  check('the agent asks for the review: how many features, and the counts "0 aprovadas · 0 com mudanças · 2 pendentes"', (await features.innerText()).includes('O agente precisa da sua revisão') && (await features.innerText()).includes('Confira as 2 funcionalidades antes de planejar as entregas') && (await page.getByTestId('count-ok').innerText()) === '0 aprovadas' && (await page.getByTestId('count-ch').innerText()) === '0 com mudanças' && (await page.getByTestId('count-pend').innerText()) === '2 pendentes');
+  check('the features are in a list with filters, the first one pending is open beside it', (await page.getByTestId('review-list').locator('li').count()) === 2 && (await detail.getAttribute('data-feature')) === 'login' && (await page.getByTestId('review-list').locator('[aria-current=true]').count()) === 1 && (await features.getByRole('button', { name: 'Pendentes (2)' }).count()) === 1);
+  check('the open one says what it is: "1 de 2", its state, for whom, and what is read from the spec (the problem, when it is ready)', (await detail.innerText()).includes('1 de 2') && (await page.getByTestId('detail-status').innerText()) === 'Pendente' && (await detail.innerText()).includes('Para: Clientes') && (await detail.innerText()).includes('O problema') && (await detail.innerText()).includes('Clientes entram com a conta da empresa.') && (await detail.innerText()).includes('Vai estar pronto quando'));
+  check('it cannot be sent while something is pending, and says how many are left', (await sendButton.isDisabled()) && (await summary.innerText()) === 'Faltam 2 funcionalidades para revisar');
+
+  await detail.getByTestId('simple-right').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid=count-ok]')?.textContent === '1 aprovada');
+  check('"Aprovar e ir para a próxima" marks it and opens the next one, but sends nothing yet', (await page.getByTestId('review-detail').getAttribute('data-feature')) === 'abrir-chamado' && stateOf().specReviews.find((r) => r.spec === 'login')?.status !== 'reviewed' && (await page.getByTestId('review-list').locator('[data-feature=login]').getAttribute('data-mark')) === 'ok');
+  check('the mark is kept in the project as it is made, so the review can be left and finished later', metaOf().specReview?.marks?.login === 'ok');
+  const second = page.getByTestId('review-detail');
+  check('the next shows for whom, what it comes after (a button to go there), the criteria, what stays out, how it is delivered and the rules', (await second.innerText()).includes('Para: Clientes') && (await second.innerText()).includes('Vem depois de:') && (await second.locator('[data-dep=login]').innerText()) === 'Clientes entram no portal com o login corporativo' && (await second.innerText()).includes('Clicar duas vezes em enviar não cria dois chamados') && (await second.innerText()).includes('Fica de fora') && (await second.innerText()).includes('Anexar arquivos, Conversar com o atendente.') && (await second.innerText()).includes('Como será entregue') && (await second.innerText()).includes('Parte 1') && (await second.innerText()).includes('Abrir o chamado') && (await second.innerText()).includes('Parte 2') && (await second.innerText()).includes('Regras que valem para todo o projeto'));
+  await second.locator('[data-dep=login]').click();
+  check('the feature it comes after opens from that button, already approved', (await page.getByTestId('review-detail').getAttribute('data-feature')) === 'login' && (await page.getByTestId('detail-status').innerText()) === 'Aprovada');
+  await page.getByTestId('review-list').locator('[data-feature=abrir-chamado]').click();
+
   await page.getByTestId('simple-wrong-open').click();
-  check('"Algo está errado" asks what, and needs a comment', (await page.getByTestId('simple-wrong').innerText()).includes('O que está errado?') && (await page.getByRole('button', { name: 'Pedir ajuste' }).isDisabled()));
+  check('"Pedir mudança" asks what has to change, and needs the note', (await page.getByTestId('simple-wrong').innerText()).includes('O que precisa mudar?') && (await page.getByTestId('note-save').isDisabled()));
   await page.getByTestId('simple-wrong-text').fill('Parceiros também precisam abrir chamados.');
-  await page.getByRole('button', { name: 'Pedir ajuste' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Pedir ajuste' }).click();
+  await page.getByTestId('note-save').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid=count-ch]')?.textContent === '1 com mudanças');
+  check('the note is saved with the feature: it counts "com mudanças" and nothing reached the agent', metaOf().specReview?.marks?.['abrir-chamado'] === 'ch' && metaOf().specReview?.notes?.['abrir-chamado'] === 'Parceiros também precisam abrir chamados.' && stateOf().specReviews.find((r) => r.spec === 'abrir-chamado')?.status === 'draft' && server.requests.length === askedBefore);
+  await page.getByTestId('review-list').locator('[data-feature=abrir-chamado]').click();
+  check('the note is shown on the feature, with a way to undo it', (await page.getByTestId('review-note').innerText()).includes('Sua observação: Parceiros também precisam abrir chamados.'));
+  check('with all of them marked the answer to the agent can be sent, and it says what it is', !(await sendButton.isDisabled()) && (await summary.innerText()) === 'Aprovar 1 e devolver 1 para ajuste');
+  await page.getByTestId('review-undo').click();
+  check('undoing the note takes the mark back: pending again, and the send is blocked', (await page.getByTestId('count-pend').innerText()) === '1 pendente' && (await sendButton.isDisabled()) && metaOf().specReview?.marks?.['abrir-chamado'] === undefined);
+  await page.getByTestId('simple-wrong-open').click();
+  await page.getByTestId('simple-wrong-text').fill('Parceiros também precisam abrir chamados.');
+  await page.getByTestId('note-save').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid=count-ch]')?.textContent === '1 com mudanças');
+  await features.getByRole('button', { name: 'Com mudanças (1)' }).click();
+  check('a filter shows only what has that mark', (await page.getByTestId('review-list').locator('li').count()) === 1 && (await page.getByTestId('review-list').locator('li').first().innerText()).includes('Clientes abrem chamados pelo portal'));
+  await features.getByRole('button', { name: 'Todas' }).click();
+  const reviewViolations = await audit(page, { include: '.simple-screen' });
+  check('the review screen has no accessibility violations (axe)', reviewViolations.length === 0, JSON.stringify(reviewViolations));
+  await shot('simple-3b-revisao.png');
+
+  await page.getByTestId('save-later').click();
+  check('"Salvar e continuar depois" says it is saved', (await page.getByTestId('review-saved').innerText()).includes('Revisão salva'));
+  await page.reload();
+  await page.waitForSelector('.sidebar');
+  await page.getByTestId('simple-features').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('[data-testid=count-ch]')?.textContent === '1 com mudanças', undefined, { timeout: 10000 });
+  check('coming back, the review is where it was left: one approved, one with its note', (await page.getByTestId('count-ok').innerText()) === '1 aprovada' && (await page.getByTestId('count-ch').innerText()) === '1 com mudanças' && (await page.getByTestId('count-pend').innerText()) === '0 pendentes');
+
+  await sendButton.click();
+  check('sending back asks first, and says what happens to what was approved', (await page.getByRole('dialog').innerText()).includes('Devolver para ajuste?') && (await page.getByRole('dialog').innerText()).includes('1 funcionalidade volta para o agente'));
+  await page.getByRole('dialog').getByRole('button', { name: 'Enviar revisão' }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid=simple-status]'), undefined, { timeout: 20000 });
   const sent = stateOf();
-  check('sending it back reopens the specs: the feature is a draft, the stage is to be redone, and the comment is kept', sent.specReviews.find((r) => r.spec === 'abrir-chamado')?.status === 'draft' && sent.stages[2].status === 'stale' && sent.notes.some((n) => n.includes('Parceiros também precisam abrir chamados.')));
+  check('sending records what was approved in the person’s name, puts the other back to draft, reopens the specs stage and keeps the note', sent.specReviews.find((r) => r.spec === 'login')?.status === 'reviewed' && sent.specReviews.find((r) => r.spec === 'login')?.by === 'Newton' && sent.specReviews.find((r) => r.spec === 'abrir-chamado')?.status === 'draft' && sent.stages[2].status === 'stale' && sent.notes.some((n) => n.includes('Parceiros também precisam abrir chamados.')));
+  for (let i = 0; i < 50 && metaOf().specReview !== undefined; i++) await new Promise((r) => setTimeout(r, 100)); // the draft is cleared once the engine has answered
+  check('the saved review is cleared once it is sent', metaOf().specReview === undefined, JSON.stringify(metaOf()));
+  for (let i = 0; i < 100 && server.requests.length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+  check('the agent got the note in the request to redo the specs', server.requests.length >= 2 && JSON.stringify(server.requests[server.requests.length - 1]).includes('Parceiros também precisam abrir chamados.'));
+
+  console.log('\n=== the features, once the agent redid them ===');
+  await page.waitForFunction(() => ['stopped', 'working'].includes(document.querySelector('[data-testid=simple-status]')?.getAttribute('data-screen') ?? ''), undefined, { timeout: 20000 });
+  await page.waitForTimeout(1200);
+  seed([
+    { op: 'set_stage', stage: 3, status: 'running' },
+    { op: 'set_spec', slug: 'login', title: 'Clientes entram no portal com o login corporativo', persona: 'Clientes', depends_on: [], path: 'docs/specs/login-spec.md' },
+    { op: 'set_spec', slug: 'abrir-chamado', title: 'Clientes abrem chamados pelo portal', persona: 'Clientes', depends_on: ['login'], constraints: ['Todo acesso usa o login corporativo'], path: 'docs/specs/abrir-chamado-spec.md' },
+    { op: 'set_stage', stage: 3, status: 'done' },
+  ]);
+  await focusEvent();
+  await page.getByTestId('simple-features').waitFor({ timeout: 15000 });
+  check('the one already approved stays approved, the redone one is pending again', (await page.getByTestId('count-ok').innerText()) === '1 aprovada' && (await page.getByTestId('count-pend').innerText()) === '1 pendente' && (await page.getByTestId('review-detail').getAttribute('data-feature')) === 'abrir-chamado');
+  await page.getByTestId('approve-rest').click();
+  check('"Aprovar a pendente" approves what is left, and the answer becomes "Aprovar as 2 funcionalidades"', (await page.getByTestId('count-ok').innerText()) === '2 aprovadas' && (await summary.innerText()) === 'Aprovar as 2 funcionalidades' && !(await sendButton.isDisabled()));
+  await sendButton.click();
+  await page.waitForFunction(() => document.querySelector('[data-testid=simple-status]'), undefined, { timeout: 20000 });
+  const all = stateOf();
+  check('with everything approved there is nothing to ask: sending approves them in the person’s name and passes the gate, and the plan starts', all.specReviews.every((r) => r.status === 'reviewed' && r.by === 'Newton') && all.gates.find((g) => g.id === 'G3')?.status === 'passed');
+  for (let i = 0; i < 100 && server.requests.length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+  await page.waitForFunction(() => ['stopped', 'working'].includes(document.querySelector('[data-testid=simple-status]')?.getAttribute('data-screen') ?? ''), undefined, { timeout: 20000 });
+  await page.waitForTimeout(1200);
 
   console.log('\n=== the plan ===');
   fs.cpSync(path.resolve(desktop, '..', 'scripts', 'fixtures', 'pipeline', 'docs', 'tasks'), path.join(project, 'docs', 'tasks'), { recursive: true });

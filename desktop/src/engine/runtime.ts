@@ -662,6 +662,32 @@ export class EngineRuntime {
       return { started: true };
     },
 
+    'pipeline.submitSpecReview': async ({ sessionId, approved, changes, by }): Promise<{ started: boolean }> => {
+      const e = this.entry(sessionId);
+      if (e.busy) throw new Error('This conversation is running. Pause it before sending the review.');
+      const store = new PipelineStateStore(e.workspace);
+      const sentBack = new Set(changes.map((c) => c.spec));
+      const approvedOnly = approved.filter((spec) => !sentBack.has(spec));
+      for (const spec of [...approvedOnly, ...sentBack]) this.requireSpec(store, spec);
+      const ops: Array<Record<string, unknown>> = [
+        ...approvedOnly.map((spec) => ({ op: 'set_spec_review', spec, status: 'reviewed', by })),
+        ...changes.flatMap((c) => [
+          { op: 'set_spec_review', spec: c.spec, status: 'draft', by },
+          { op: 'add_note', text: `Alterações pedidas na spec ${c.spec} por ${by}: ${c.comment.trim()}` },
+        ]),
+      ];
+      // The specs stage (and what follows it) is redone once, with every note, and passes its gate again.
+      if (changes.length > 0) ops.push({ op: 'mark_stale', after_stage: 2, reason: `${by} pediu alterações em ${changes.length === 1 ? 'uma spec' : `${changes.length} specs`}: ${changes.map((c) => c.spec).join(', ')}` });
+      const result = store.apply(ops);
+      if (!result.ok) throw new Error(result.error);
+      if (changes.length === 0) return { started: false };
+      const resumed = await e.session.resumePipelinePrompt();
+      const list = changes.map((c) => `- Spec "${c.spec}": ${c.comment.trim()}`).join('\n');
+      const prompt = `${resumed.prompt ?? ''}\n\nPedidos de alterações de ${by} nas specs:\n${list}\n\nRefaça a etapa de specs levando isso em conta e registre cada spec de novo (set_spec). Não aprove nada por conta própria: a revisão é humana.`;
+      this.launch(e, changes.length === 1 ? `Pedir alterações na spec ${changes[0].spec}: ${changes[0].comment.trim()}` : `Pedir alterações em ${changes.length} specs`, prompt);
+      return { started: true };
+    },
+
     'issues.publish': async ({ sessionId, confirmDrafts, destination }): Promise<IssuesPublishResult> => {
       const e = this.entry(sessionId);
       if (e.busy) throw new Error('This conversation is already running. Stop it first, or wait for it to finish.');

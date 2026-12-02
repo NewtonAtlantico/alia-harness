@@ -127,6 +127,14 @@ export interface ProjectMeta {
   owner?: string;
   /** The plan was sent to the technical team (published as issues, or written as drafts). */
   handedOff?: { at: string; mode: 'publish' | 'drafts' };
+  /** A spec review the person saved to finish later (simple view, gate 3): what they marked and what they wrote, per feature (spec slug). */
+  specReview?: SpecReviewDraft;
+}
+
+/** A mark on a feature in the review that has not been sent yet: approved, or sent back with a note. A feature without a mark is pending. */
+export interface SpecReviewDraft {
+  marks: Record<string, 'ok' | 'ch'>;
+  notes: Record<string, string>;
 }
 
 /** The pipeline of a project in a few fields, for the sidebar chip. */
@@ -419,6 +427,12 @@ export interface RendererRequests {
   'pipeline.reviewSpec': { request: { sessionId: string; spec: string; status: 'reviewed' | 'in_review' | 'draft'; comment?: string; by: string }; result: { status: PipelineStatus } };
   /** The user asks for changes to a spec: the comment goes to the agent, the specs stage (and what follows) is marked stale, and the run starts. */
   'pipeline.requestChanges': { request: { sessionId: string; spec: string; comment: string; by: string }; result: { started: true } };
+  /**
+   * The person's whole review of the specs, sent at once (simple view): the approved ones are recorded as reviewed in their name; the ones
+   * they sent back go to draft with their notes, the specs stage (and what follows) is marked stale, and the run starts with all the notes
+   * together. With nothing sent back the run is not started (`started: false`): the gate is theirs to pass. Not while the conversation runs.
+   */
+  'pipeline.submitSpecReview': { request: { sessionId: string; approved: string[]; changes: Array<{ spec: string; comment: string }>; by: string }; result: { started: boolean } };
   /** Publishes the backlog as issues. Detects at every attempt: with a tracker connection it runs the suggested skill; without one it answers `needs_confirmation` with the warning, and writes drafts only when called again with `confirmDrafts`. */
   'issues.publish': { request: { sessionId: string; confirmDrafts?: boolean; destination?: 'jira' }; result: IssuesPublishResult };
   /** The MCP servers the person connected (Jira) and whether secrets can be stored. Never returns a token. */
@@ -442,7 +456,7 @@ export interface RendererRequests {
   /** What the simple view keeps about a project (null when there is nothing yet). */
   'projectMeta.get': { request: { projectPath: string }; result: ProjectMeta | null };
   /** Changes what the simple view keeps about a project: the fields present change, `handedOff: null` clears the mark. */
-  'projectMeta.set': { request: { projectPath: string; patch: Omit<ProjectMeta, 'handedOff'> & { handedOff?: ProjectMeta['handedOff'] | null } }; result: ProjectMeta };
+  'projectMeta.set': { request: { projectPath: string; patch: Omit<ProjectMeta, 'handedOff' | 'specReview'> & { handedOff?: ProjectMeta['handedOff'] | null; specReview?: SpecReviewDraft | null } }; result: ProjectMeta };
   /**
    * Creates the folder of a new project from the name the person gave it (inside the app's own projects folder), and opens it.
    * What they asked for ("O que você quer construir?") is written to a file of the project, which becomes one of the pipeline's inputs.

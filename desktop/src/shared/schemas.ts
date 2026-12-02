@@ -9,6 +9,7 @@ import type { RendererRequestName, RendererRequests } from './ipc';
 const sessionId = z.string().min(1).max(100).regex(/^[\w.-]+$/, 'not a valid id');
 const conversationId = z.string().min(1).max(100).regex(/^[\w.-]+$/, 'not a valid id');
 const projectPath = z.string().min(1).max(1024);
+const specSlug = z.string().min(1).max(200).regex(/^[\w.-]+$/, 'not a valid spec name');
 const relPath = z.string().min(1).max(1024);
 const flowId = z.string().min(1).max(100).regex(/^[\w.-]+$/, 'not a valid flow id');
 const limit = z.number().int().min(1).max(500);
@@ -109,6 +110,7 @@ export const rendererSchemas = {
       request: z.string().trim().max(20_000).optional(),
       owner: z.string().trim().max(200).optional(),
       handedOff: z.union([strict({ at: z.string().min(1).max(40), mode: z.enum(['publish', 'drafts']) }), z.null()]).optional(),
+      specReview: z.union([strict({ marks: z.record(specSlug, z.enum(['ok', 'ch'])), notes: z.record(specSlug, z.string().max(5000)) }), z.null()]).optional(),
     }),
   }),
   'projects.create': strict({ name: z.string().trim().min(1).max(100), request: z.string().trim().max(20_000).optional() }),
@@ -117,6 +119,12 @@ export const rendererSchemas = {
   'pipeline.state': strict({ projectPath }),
   'pipeline.answer': strict({ sessionId, gate: z.enum(['G1', 'G2', 'G3']), answers: z.array(userAnswer).min(1).max(50), by: z.string().trim().min(1).max(200) }),
   'pipeline.reviewSpec': strict({ sessionId, spec: z.string().min(1).max(200).regex(/^[\w.-]+$/, 'not a valid spec name'), status: z.enum(['reviewed', 'in_review', 'draft']), comment: z.string().trim().max(5000).optional(), by: z.string().trim().min(1).max(200) }),
+  'pipeline.submitSpecReview': strict({
+    sessionId,
+    approved: z.array(specSlug).max(500),
+    changes: z.array(strict({ spec: specSlug, comment: z.string().trim().min(1).max(5000) })).max(500),
+    by: z.string().trim().min(1).max(200),
+  }),
   'pipeline.requestChanges': strict({ sessionId, spec: z.string().min(1).max(200).regex(/^[\w.-]+$/, 'not a valid spec name'), comment: z.string().trim().min(1).max(5000), by: z.string().trim().min(1).max(200) }),
   'issues.publish': strict({ sessionId, confirmDrafts: z.boolean().optional(), destination: z.literal('jira').optional() }),
   'mcp.get': none,

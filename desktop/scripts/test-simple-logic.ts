@@ -13,6 +13,9 @@ import { joinRefs, deliveryOrder, planFor, planHtml, planMarkdown } from '../src
 import { currentStep, isSimpleProject, screenFor, simpleChip, simpleSteps, simpleTitle } from '../src/renderer/src/lib/simple';
 import { PICK_LATER, PICK_OWNER, answerOf, isAnswered, pickOfSettled, settledLine, simpleQuestion } from '../src/renderer/src/lib/simpleQuestions';
 import { parseSpec, understoodFrom } from '../src/renderer/src/lib/specText';
+import { approvePending, countMarks, emptyDraft, firstToReview, markOf, nextToReview, pruneDraft, reviewSummary, submissionFor, withMark } from '../src/renderer/src/lib/specReview';
+import type { SpecRow } from '../src/renderer/src/lib/stagePanels';
+import { normalizeMeta } from '../src/engine/projectMeta';
 
 let failures = 0;
 function check(name: string, cond: boolean, extra = '') {
@@ -136,6 +139,28 @@ console.log('\n=== what a spec and the requirements say ===');
   const understood = understoodFrom('# Requisitos\n\n## Resumo\n- REQ-1: Clientes acompanham seus pedidos pelo portal\n- **RF2** - Clientes abrem chamados sem precisar mandar e-mail.\n- curto\n- Parceiros externos entram em uma segunda fase\n- Mais um item de requisito aqui\n- Outro item que passa do limite\n\n## Perguntas em aberto\n- Qual SSO vale para o portal inteiro?\n');
   check('what was understood is the first lines of the requirements, without ids, at most four, and never the open questions', understood.length === 4 && understood[0] === 'Clientes acompanham seus pedidos pelo portal' && understood[1] === 'Clientes abrem chamados sem precisar mandar e-mail' && !understood.some((u) => u.includes('SSO')), JSON.stringify(understood));
   check('with no list there is nothing to say', understoodFrom('# Requisitos\n\nSó prosa.').length === 0);
+}
+
+console.log('\n=== the review of the specs ===');
+{
+  const row = (slug: string, status: SpecRow['status'] = 'draft'): SpecRow => ({ slug, title: slug, dependsOn: [], status });
+  const rows = [row('a'), row('b', 'reviewed'), row('c'), row('d')];
+  const none = emptyDraft();
+  check('a feature the engine already has as reviewed counts as approved; the rest are pending', markOf(rows[1], none) === 'ok' && markOf(rows[0], none) === 'pend' && JSON.stringify(countMarks(rows, none)) === JSON.stringify({ ok: 1, ch: 0, pend: 3 }));
+  const marked = withMark(withMark(none, 'a', 'ok'), 'c', 'ch', '  Falta o WhatsApp  ');
+  check('a mark is the person\u2019s, and a note goes only with "com mudanças" (trimmed)', markOf(rows[0], marked) === 'ok' && markOf(rows[2], marked) === 'ch' && marked.notes.c === 'Falta o WhatsApp' && marked.notes.a === undefined && JSON.stringify(countMarks(rows, marked)) === JSON.stringify({ ok: 2, ch: 1, pend: 1 }));
+  check('undoing a mark drops its note and leaves the feature as the engine has it', JSON.stringify(withMark(marked, 'c', 'pend')) === JSON.stringify({ marks: { a: 'ok' }, notes: {} }) && markOf(rows[1], withMark(withMark(none, 'b', 'ch', 'x'), 'b', 'pend')) === 'ok');
+  check('the next to review is the next pending one, wrapping round; with none pending, simply the next', nextToReview(rows, none, 'a') === 'c' && nextToReview(rows, none, 'd') === 'a' && nextToReview(rows, approvePending(rows, none), 'a') === 'b' && firstToReview(rows, none) === 'a' && firstToReview(rows, approvePending(rows, none)) === 'a');
+  check('"Aprovar as pendentes" approves only what has no mark, and keeps notes', JSON.stringify(approvePending(rows, marked).marks) === JSON.stringify({ a: 'ok', c: 'ch', d: 'ok' }) && approvePending(rows, marked).notes.c === 'Falta o WhatsApp');
+  check('the line above "Enviar revisão" says what is missing, then what the answer is', reviewSummary({ ok: 1, ch: 0, pend: 3 }, 4) === 'Faltam 3 funcionalidades para revisar' && reviewSummary({ ok: 3, ch: 1, pend: 0 }, 4) === 'Aprovar 3 e devolver 1 para ajuste' && reviewSummary({ ok: 4, ch: 0, pend: 0 }, 4) === 'Aprovar as 4 funcionalidades' && reviewSummary({ ok: 0, ch: 0, pend: 1 }, 1) === 'Falta 1 funcionalidade para revisar');
+  const done = approvePending(rows, marked);
+  const sub = submissionFor(rows, done);
+  check('what is sent: the ones the person approved and the ones sent back with their notes; what the engine already had as reviewed is left alone', JSON.stringify(sub) === JSON.stringify({ approved: ['a', 'd'], changes: [{ spec: 'c', comment: 'Falta o WhatsApp' }] }), JSON.stringify(sub));
+  check('a feature sent back with no note still carries a line for the agent', submissionFor([row('z')], { marks: { z: 'ch' }, notes: {} }).changes[0].comment === 'Precisa de ajuste.');
+  check('a draft forgets what is no longer a spec', JSON.stringify(pruneDraft({ marks: { a: 'ok', gone: 'ch' }, notes: { gone: 'x' } }, rows)) === JSON.stringify({ marks: { a: 'ok' }, notes: {} }));
+  check('"Como será entregue" is read from the slices, without the "Fatia 1 —"', JSON.stringify(parseSpec('# X\n\n## Fatias verticais\n1. Fatia 1 — Entrar e sair do portal\n2. Parte 2: Recuperar o acesso\n').slices) === JSON.stringify(['Entrar e sair do portal', 'Recuperar o acesso']) && parseSpec('# X\n\nTexto.\n').slices === undefined);
+  const meta = normalizeMeta({ specReview: { marks: { a: 'ok', 'bad slug': 'ok', c: 'ch', d: 'maybe' }, notes: { a: 'ignored', c: ' Falta o WhatsApp ' } } });
+  check('what is kept with the project is only usable marks, and a note only where something is sent back', JSON.stringify(meta.specReview) === JSON.stringify({ marks: { a: 'ok', c: 'ch' }, notes: { c: 'Falta o WhatsApp' } }) && normalizeMeta({ specReview: { marks: {}, notes: {} } }).specReview === undefined);
 }
 
 console.log('\n=== the plan ===');

@@ -5,10 +5,10 @@ import { t } from '../../i18n/pt-BR';
 import { forSession } from '../../lib/interactions';
 import { currentStep, screenFor, simpleSteps, simpleTitle, type Mode } from '../../lib/simple';
 import { InteractionCards } from '../InteractionCards';
-import { SimpleFeatures } from './SimpleFeatures';
 import { SimpleHeader } from './SimpleHeader';
 import { SimplePlan } from './SimplePlan';
 import { SimpleQuestions } from './SimpleQuestions';
+import { SimpleSpecReview } from './SimpleSpecReview';
 import { SimpleStatus } from './SimpleStatus';
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
@@ -132,7 +132,7 @@ export function SimpleProject({
       case 'questions':
         return <SimpleQuestions key={screen.gate} view={view} sessionId={sessionId} gate={screen.gate} me={me} owner={owner} onChanged={reload} onResume={resume} onOpenFile={openFile} />;
       case 'features':
-        return <SimpleFeatures key={sessionId} view={view} sessionId={sessionId} by={me.trim() || 'Usuário'} onChanged={reload} onResume={resume} onStarted={onStarted} onTechnical={onTechnical} />;
+        return <SimpleSpecReview key={sessionId} view={view} sessionId={sessionId} project={project} by={me.trim() || 'Usuário'} onChanged={reload} onResume={resume} onStarted={onStarted} onTechnical={onTechnical} onOpenFile={openFile} />;
       case 'plan':
         return <SimplePlan view={view} sessionId={sessionId} project={project} title={title} handedOff={meta?.handedOff} running={busy} onStarted={onStarted} onTechnical={onTechnical} />;
       default:
@@ -143,7 +143,7 @@ export function SimpleProject({
   return (
     <section className="simple-screen simple-project" aria-labelledby="simple-title" data-testid="simple-project-screen">
       <SimpleHeader title={title} client={view?.flow?.name} mode={mode} onMode={onMode} steps={steps} />
-      <div className="simple-body">
+      <div className={`simple-body ${screen?.kind === 'features' ? 'wide' : ''}`}>
         {mine.length > 0 && (
           <div className="simple-interactions" data-testid="simple-interactions">
             <InteractionCards interactions={mine} defaultOwner={me} onRespond={onRespond} />
